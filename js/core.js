@@ -11,7 +11,10 @@ export const DEFAULT_SETTINGS = {
   autoAdd: false,
   autoAddSeconds: 3,        // countdown before auto add (1-10)
   autoAddMinScore: 0.6,     // never auto add below this match score (0-1)
-  brickognizeColor: true,   // ask Brickognize for the colour (predict_color=true); fall back to the camera estimate
+  brickognizeColor: true,
+  rearmMode: 'motion',      // auto-snap timer starts after: 'motion' (something moved) or 'clear' (validation screen closed)
+  voiceAdd: false,          // when auto-add is off, saying a go word adds the part
+  goWords: ['go', 'pass'],   // ask Brickognize for the colour (predict_color=true); fall back to the camera estimate
   soundStop: true,          // if speech recognition is unavailable, any sustained loud sound stops auto-add
   stopWords: ['stop', 'pause'],
   apiBase: 'https://api.brickognize.com', // can be pointed at your own proxy if the browser blocks it (CORS)
@@ -36,6 +39,9 @@ export function normalizeSettings(raw) {
   s.autoAddMinScore = clamp(s.autoAddMinScore, 0, 1);
   s.soundStop = s.soundStop !== false;
   s.brickognizeColor = s.brickognizeColor !== false;
+  s.rearmMode = s.rearmMode === 'clear' ? 'clear' : 'motion';
+  s.voiceAdd = !!s.voiceAdd;
+  s.goWords = Array.isArray(s.goWords) ? s.goWords.map((w) => String(w).trim().toLowerCase()).filter(Boolean) : DEFAULT_SETTINGS.goWords;
   s.stopWords = Array.isArray(s.stopWords)
     ? s.stopWords.map((w) => String(w).trim().toLowerCase()).filter(Boolean)
     : DEFAULT_SETTINGS.stopWords;
@@ -221,6 +227,7 @@ export class StillnessDetector {
     this.reset();
   }
   reset() { this.armed = false; this.stillSince = null; }
+  arm() { this.armed = true; this.stillSince = null; } // start the stillness timer without waiting for motion
   // diff: mean absolute frame difference; contrast: grayscale stdev of the scan region.
   // Returns true exactly once per "place piece, hold still" gesture. It then needs motion again before re-arming,
   // so the same brick is never scanned repeatedly.

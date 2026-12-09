@@ -22,6 +22,8 @@ let prevGray = null, motionTimer = null;
 let session = null; // current validation session
 
 const saveSettings = () => store.set('brs.settings', settings);
+// Fresh auto-snap state. In 'clear' mode the stillness timer starts right away; in 'motion' mode it waits for movement.
+function resetDetector() { detector.reset(); prevGray = null; if (settings.rearmMode === 'clear') detector.arm(); }
 const saveCollection = () => { if (!store.set('brs.collection', collection)) toast('Storage is full or blocked: export your CSV now.'); };
 
 /* ---------- small helpers ---------- */
@@ -69,6 +71,7 @@ async function startCamera() {
     const caps = stream.getVideoTracks()[0]?.getCapabilities?.() || {};
     $('btn-torch').hidden = !caps.torch;
     try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+    resetDetector();
     startMotionLoop();
   } catch (e) {
     stream = null; cameraWanted = false;
@@ -186,10 +189,10 @@ async function processCanvas(canvas, source) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const json = await res.json();
     const cands = parseBrickognize(json);
-    if (!cands.length) { toast('No match. Try a plainer background or closer view.'); listener.stop(); detector.reset(); return; }
+    if (!cands.length) { toast('No match. Try a plainer background or closer view.'); listener.stop(); resetDetector(); return; }
     openValidation(cands, sampleColor(canvas), json, mapBrickognizeColors(parseBrickognizeColors(json), palette));
   } catch (e) {
-    listener.stop(); detector.reset();
+    listener.stop(); resetDetector();
     toast(/Failed to fetch|NetworkError|Load failed/i.test(String(e)) ? 'Network or CORS error talking to Brickognize (see README: proxy)' : 'Recognition failed: ' + e.message, 4200);
   } finally { busy = false; setStatus(''); }
 }
@@ -220,7 +223,7 @@ function startMotionLoop() {
 /* ---------- speech (stop words) ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const speech = {
-  rec: null, wanted: false, onHeard: null, pending: null,
+  rec: null, wanted: false, onHeard: null, pending: null, words: null, // words: null = stop words
   supported: !!SR,
   start() {
     if (!SR || this.wanted) return;
@@ -233,7 +236,7 @@ const speech = {
       rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || 'en-US';
       rec.onresult = (ev) => {
         let text = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) text += ' ' + ev.results[i][0].transcript;
-        const w = heardStopWord(text, settings.stopWords);
+        const w = heardStopWord(text, this.words || settings.stopWords);
         if (!w) return;
         if (this.onHeard) this.onHeard(w);
         else this.pending = w; // said while the photo was still being identified: applied when the validation screen opens
@@ -329,7 +332,7 @@ function openValidation(cands, est, rawJson, bc = { matched: [], unmatched: [] }
   $('v-raw').hidden = true; $('v-raw').textContent = JSON.stringify(rawJson, null, 2).slice(0, 6000);
   $('validate').hidden = false; applyRotations();
   renderValidation();
-  if (settings.autoAdd) startCountdown(); else listener.stop();
+  if (settings.autoAdd) startCountdown(); else if (settings.voiceAdd) startGoListening(); else listener.stop();
 }
 
 
@@ -460,8 +463,8 @@ function commitValidation(auto) {
 function closeValidation(msg) {
   if (!session) return;
   cancelAnimationFrame(session.rafId); listener.stop(); listener.setHandler(null);
-  session = null; $('validate').hidden = true; $('v-countdown').hidden = true;
-  detector.reset(); prevGray = null;
+  session = null; $('validate').hidden = true; $('v-countdown').hidden = true; $('v-go').hidden = true; speech.words = null;
+  resetDetector();
   if (msg) toast(msg, 1600);
   if (cameraWanted && !stream) startCamera();
 }
@@ -495,8 +498,25 @@ function startCountdown() {
   };
   tick();
 }
+/* voice add (auto-add off): saying a go word presses the Add button */
+function startGoListening() {
+  const hint = $('v-go'); hint.hidden = false; hint.classList.remove('warn');
+  if (!SR) { hint.textContent = 'Voice add needs word recognition, which this browser/app does not have: tap Add instead.'; hint.classList.add('warn'); return; }
+  const words = settings.goWords.length ? settings.goWords : ['go'];
+  hint.textContent = `Say “${words.join('” or “')}” to add, or tap the button`;
+  listener.stop(); speech.pending = null; speech.words = words;
+  speech.onHeard = (w) => {
+    if (!session || dlg.open) return; // ignore while Settings is open
+    const s = session;
+    const total = s.multi ? Object.values(s.tallies).reduce((a, b) => a + b, 0) : (s.selColor == null ? 0 : s.count);
+    if (!total) { hint.textContent = `Heard “${w}”, but pick a colour first`; hint.classList.add('warn'); return; }
+    commitValidation(false);
+  };
+  speech.start();
+}
+
 function pauseCountdown(msg) {
-  if (!session) return;
+  if (!session || !settings.autoAdd) return; // only the auto-add countdown can be paused
   session.cancelled = true; cancelAnimationFrame(session.rafId); listener.stop();
   const cd = $('v-countdown');
   if (settings.autoAdd || !cd.hidden) { cd.hidden = false; cd.classList.add('paused'); $('v-countdown-bar').style.transform = 'scaleX(1)'; $('v-countdown-text').textContent = msg; }
@@ -565,13 +585,14 @@ function fillSettings() {
   $('s-autosnap').checked = settings.autoSnap; $('s-autoadd').checked = settings.autoAdd;
   $('s-stopwords').value = settings.stopWords.join(', ');
   $('s-apibase').value = settings.apiBase; $('s-csvheader').value = settings.csvHeader.join(', '); $('s-haptics').checked = settings.haptics;
-  $('s-soundstop').checked = settings.soundStop; $('s-bkcolor').checked = settings.brickognizeColor; updateMicStatus();
+  $('s-soundstop').checked = settings.soundStop; $('s-bkcolor').checked = settings.brickognizeColor; document.querySelector(`input[name=s-rearm][value=${settings.rearmMode}]`).checked = true; $('s-voiceadd').checked = settings.voiceAdd; $('s-gowords').value = settings.goWords.join(', '); $('voiceadd-status').textContent = SR ? '' : 'Word recognition is not available in this browser/app, so voice add will not work here.'; updateMicStatus();
   $('colors-info').textContent = palette === BUILTIN_COLORS ? `Using ${BUILTIN_COLORS.length} built-in common colours.` : `Using ${palette.length} imported colours.`;
 }
 for (const [i, o] of bind) $(i).addEventListener('input', () => { $(o).textContent = $(i).value; if (i === 's-scan') { settings.scanSizePct = Number($(i).value); applyScanSize(); } });
 $('s-minscore').addEventListener('input', () => { $('o-minscore').textContent = $('s-minscore').value; });
 $('s-autoadd').addEventListener('change', (e) => { if (e.target.checked) enableMic(); });
 $('btn-mic').addEventListener('click', () => enableMic());
+$('s-voiceadd').addEventListener('change', (e) => { if (e.target.checked) enableMic(); });
 $('s-colorsfile').addEventListener('change', async (e) => {
   const f = e.target.files?.[0]; if (!f) return;
   const cols = parseColorsCsv(await f.text());
@@ -586,12 +607,12 @@ $('settings-form').addEventListener('submit', (e) => {
     ...settings,
     scanSizePct: $('s-scan').value, autoSnapSeconds: $('s-snapsec').value, motionThreshold: $('s-motion').value, minContrast: $('s-contrast').value,
     autoAddSeconds: $('s-addsec').value, autoAddMinScore: Number($('s-minscore').value) / 100, validateRotation: $('s-rot').value,
-    rotateCameraUi: $('s-rotcam').checked, autoSnap: $('s-autosnap').checked, autoAdd: $('s-autoadd').checked, soundStop: $('s-soundstop').checked, brickognizeColor: $('s-bkcolor').checked,
+    rotateCameraUi: $('s-rotcam').checked, autoSnap: $('s-autosnap').checked, autoAdd: $('s-autoadd').checked, soundStop: $('s-soundstop').checked, brickognizeColor: $('s-bkcolor').checked, rearmMode: document.querySelector('input[name=s-rearm]:checked')?.value, voiceAdd: $('s-voiceadd').checked, goWords: $('s-gowords').value.split(','),
     stopWords: $('s-stopwords').value.split(','), apiBase: $('s-apibase').value.trim(), csvHeader: header, haptics: $('s-haptics').checked,
   });
   saveSettings(); syncQuick(); applyScanSize(); applyRotations(); toast('Settings saved', 1400);
 });
-dlg.addEventListener('close', () => { settings = normalizeSettings(store.get('brs.settings', {})); applyScanSize(); detector.reset(); prevGray = null; });
+dlg.addEventListener('close', () => { settings = normalizeSettings(store.get('brs.settings', {})); applyScanSize(); resetDetector(); });
 $('btn-clear').addEventListener('click', () => {
   if (!Object.keys(collection).length) { toast('Collection is already empty'); return; }
   if (confirm('Delete your whole collection? Export a CSV first if you want a backup.')) { collection = {}; saveCollection(); renderCollection(); toast('Collection cleared'); }
@@ -599,7 +620,7 @@ $('btn-clear').addEventListener('click', () => {
 
 /* quick toggles on camera screen */
 function syncQuick() { $('q-autosnap').checked = settings.autoSnap; $('q-autoadd').checked = settings.autoAdd; }
-$('q-autosnap').addEventListener('change', (e) => { settings.autoSnap = e.target.checked; detector.reset(); prevGray = null; saveSettings(); });
+$('q-autosnap').addEventListener('change', (e) => { settings.autoSnap = e.target.checked; saveSettings(); resetDetector(); });
 $('q-autoadd').addEventListener('change', (e) => { settings.autoAdd = e.target.checked; saveSettings(); if (e.target.checked) enableMic(); });
 
 /* ---------- boot ---------- */
