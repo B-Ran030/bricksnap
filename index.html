@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0f1720">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="BrickSnap">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>BrickSnap</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><strong>BrickSnap</strong></div>
+    <button id="btn-settings" class="icon-btn" aria-label="Settings">⚙</button>
+  </header>
+
+  <main>
+    <!-- CAMERA -->
+    <section id="view-camera" class="view active">
+      <div class="stage" id="stage">
+        <video id="video" playsinline muted autoplay></video>
+        <div id="scan-box" class="scan-box" aria-label="Scan area">
+          <i></i><i></i><i></i><i></i>
+        </div>
+        <div id="cam-hint" class="cam-hint">Tap the camera to start</div>
+        <div id="cam-status" class="cam-status" hidden></div>
+        <div class="cam-tools">
+          <button id="btn-torch" class="icon-btn" aria-label="Torch" hidden>🔦</button>
+          <button id="btn-flip" class="icon-btn" aria-label="Flip camera">⟲</button>
+          <label class="icon-btn" aria-label="Pick a photo" for="file-photo">🖼</label>
+          <input id="file-photo" type="file" accept="image/*" hidden>
+        </div>
+        <div class="quick">
+          <label class="chip"><input type="checkbox" id="q-autosnap"> Auto-snap</label>
+          <label class="chip"><input type="checkbox" id="q-autoadd"> Auto-add</label>
+        </div>
+        <div id="snap-label" class="snap-label">TAP SCREEN TO SNAP &amp; IDENTIFY</div>
+      </div>
+    </section>
+
+    <!-- COLLECTION -->
+    <section id="view-collection" class="view">
+      <div class="coll-head">
+        <h2>Main Collection</h2>
+        <div class="coll-actions">
+          <button id="btn-export" class="btn">Export CSV</button>
+          <button id="btn-import" class="btn ghost">Import CSV</button>
+          <input id="file-import" type="file" accept=".csv,text/csv,text/plain" hidden>
+        </div>
+      </div>
+      <div class="totals" id="totals"></div>
+      <input id="search" class="search" type="search" placeholder="Search by name, part number or colour…">
+      <div id="collection-list" class="coll-list"></div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button id="tab-camera" class="tab active" data-view="camera">📷<span>Camera Scan</span></button>
+    <button id="tab-collection" class="tab" data-view="collection">▦<span>Main Collection</span></button>
+  </nav>
+
+  <!-- VALIDATION -->
+  <section id="validate" class="validate" hidden>
+    <div id="validate-inner" class="validate-inner">
+      <div id="v-head" class="v-head">
+        <img id="v-img" alt="">
+        <div class="v-meta">
+          <div class="v-tags"><span id="v-part" class="tag"></span><span id="v-cat" class="tag dim"></span><span id="v-score" class="tag good"></span></div>
+          <h1 id="v-name"></h1>
+          <div id="v-have" class="v-have"></div>
+        </div>
+        <button id="v-raw-btn" class="icon-btn small" aria-label="Show raw response">{ }</button>
+      </div>
+      <div class="v-body">
+        <div class="v-left">
+          <div class="seg">
+            <button id="mode-single" class="seg-btn on">Single Color</button>
+            <button id="mode-multi" class="seg-btn">Multi Tap</button>
+          </div>
+          <div id="v-alts" class="alts"></div>
+          <div id="v-colors" class="colors"></div>
+          <select id="v-more-colors" class="more-colors" aria-label="More colours"></select>
+        </div>
+        <div class="v-right">
+          <div class="count-row"><span>Add Count:</span><strong id="v-count">1</strong>
+            <button id="v-minus" class="sq">−</button><button id="v-plus" class="sq">+</button></div>
+          <div class="pad" id="v-pad"></div>
+          <div id="v-countdown" class="countdown" hidden><div id="v-countdown-bar"></div><span id="v-countdown-text"></span></div>
+          <div class="v-actions">
+            <button id="v-cancel" class="btn ghost sq-wide" aria-label="Discard">✕</button>
+            <button id="v-add" class="btn primary grow">Add 1 to Main Collection →</button>
+          </div>
+        </div>
+      </div>
+      <pre id="v-raw" class="raw" hidden></pre>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <dialog id="settings">
+    <form method="dialog" class="settings-form" id="settings-form">
+      <header><h2>Settings</h2><button value="close" class="icon-btn" aria-label="Close">✕</button></header>
+      <div class="settings-scroll">
+        <fieldset>
+          <legend>Scan area</legend>
+          <label>Size: <output id="o-scan"></output>% of screen
+            <input type="range" id="s-scan" min="25" max="100" step="1"></label>
+          <small>You can also pinch on the camera view.</small>
+        </fieldset>
+
+        <fieldset>
+          <legend>Validation screen orientation</legend>
+          <label>Rotation
+            <select id="s-rot">
+              <option value="0">Portrait</option>
+              <option value="90">Landscape (rotated right)</option>
+              <option value="270">Landscape (rotated left)</option>
+              <option value="180">Upside-down</option>
+            </select></label>
+          <label class="row"><input type="checkbox" id="s-rotcam"> Rotate the camera screen too</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Auto-snap</legend>
+          <label class="row"><input type="checkbox" id="s-autosnap"> Snap automatically when nothing moves</label>
+          <label>Wait <output id="o-snapsec"></output> s of stillness
+            <input type="range" id="s-snapsec" min="0.5" max="10" step="0.5"></label>
+          <label>Motion sensitivity <output id="o-motion"></output>
+            <input type="range" id="s-motion" min="1" max="40" step="1"></label>
+          <label>Ignore blank scenes below contrast <output id="o-contrast"></output>
+            <input type="range" id="s-contrast" min="0" max="60" step="1"></label>
+          <small>After a snap, something must move before it arms again, so the same brick is never scanned twice.</small>
+        </fieldset>
+
+        <fieldset>
+          <legend>Auto-add (voice)</legend>
+          <label class="row"><input type="checkbox" id="s-autoadd"> Auto-add to collection unless I say a stop word</label>
+          <label>Countdown <output id="o-addsec"></output> s
+            <input type="range" id="s-addsec" min="1" max="10" step="1"></label>
+          <label>Never auto-add below match <output id="o-minscore"></output>%
+            <input type="range" id="s-minscore" min="0" max="100" step="5"></label>
+          <label>Stop words (comma separated)
+            <input type="text" id="s-stopwords" placeholder="stop, pause" autocapitalize="off" autocomplete="off"></label>
+          <small id="speech-support"></small>
+        </fieldset>
+
+        <fieldset>
+          <legend>Catalog and API</legend>
+          <label>Rebrickable colors.csv (optional, full colour list)
+            <input type="file" id="s-colorsfile" accept=".csv,text/csv,text/plain"></label>
+          <small id="colors-info"></small>
+          <label>Brickognize API base URL
+            <input type="url" id="s-apibase" autocapitalize="off" autocomplete="off"></label>
+          <small>Change this only if your browser blocks the request (CORS) and you run a proxy.</small>
+          <label>CSV header (Part, Color, Quantity)
+            <input type="text" id="s-csvheader" autocapitalize="off" autocomplete="off"></label>
+          <label class="row"><input type="checkbox" id="s-haptics"> Haptic / sound feedback</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Data</legend>
+          <button type="button" id="btn-clear" class="btn danger">Clear collection…</button>
+        </fieldset>
+      </div>
+      <footer><button id="btn-save" value="save" class="btn primary">Save settings</button></footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
