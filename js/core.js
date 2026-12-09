@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   autoAdd: false,
   autoAddSeconds: 3,        // countdown before auto add (1-10)
   autoAddMinScore: 0.6,     // never auto add below this match score (0-1)
+  brickognizeColor: true,   // ask Brickognize for the colour (predict_color=true); fall back to the camera estimate
   soundStop: true,          // if speech recognition is unavailable, any sustained loud sound stops auto-add
   stopWords: ['stop', 'pause'],
   apiBase: 'https://api.brickognize.com', // can be pointed at your own proxy if the browser blocks it (CORS)
@@ -34,6 +35,7 @@ export function normalizeSettings(raw) {
   s.autoAddSeconds = clamp(s.autoAddSeconds, 1, 10);
   s.autoAddMinScore = clamp(s.autoAddMinScore, 0, 1);
   s.soundStop = s.soundStop !== false;
+  s.brickognizeColor = s.brickognizeColor !== false;
   s.stopWords = Array.isArray(s.stopWords)
     ? s.stopWords.map((w) => String(w).trim().toLowerCase()).filter(Boolean)
     : DEFAULT_SETTINGS.stopWords;
@@ -63,6 +65,11 @@ export const BUILTIN_COLORS = [
   { id: 72, name: 'Dark Bluish Gray', hex: '6C6E68' }, { id: 272, name: 'Dark Blue', hex: '0A3463' },
   { id: 288, name: 'Dark Green', hex: '184632' }, { id: 308, name: 'Dark Brown', hex: '352100' },
   { id: 320, name: 'Dark Red', hex: '720E0F' },
+  { id: 33, name: 'Trans-Dark Blue', hex: '0020A0', isTrans: true }, { id: 34, name: 'Trans-Green', hex: '84B68D', isTrans: true },
+  { id: 36, name: 'Trans-Red', hex: 'C91A09', isTrans: true }, { id: 37, name: 'Trans-Dark Pink', hex: 'DF6695', isTrans: true },
+  { id: 40, name: 'Trans-Black', hex: '635F52', isTrans: true }, { id: 42, name: 'Trans-Neon Green', hex: 'F8F184', isTrans: true },
+  { id: 46, name: 'Trans-Yellow', hex: 'F5CD2F', isTrans: true }, { id: 47, name: 'Trans-Clear', hex: 'FCFCFC', isTrans: true },
+  { id: 182, name: 'Trans-Orange', hex: 'F08F1C', isTrans: true },
 ];
 
 export function hexToRgb(hex) {
@@ -394,4 +401,32 @@ export function recolorPixels(data, target) {
     }
   }
   return st.n;
+}
+
+/* ---------- Brickognize colours ---------- */
+
+// Brickognize returns colour candidates ({id, name, score}) when called with ?predict_color=true. Its spec says they come
+// in a `colors` field but does not place it, so look at the top level and on the first item.
+export function parseBrickognizeColors(json) {
+  const raw = Array.isArray(json?.colors) ? json.colors
+    : Array.isArray(json?.items?.[0]?.colors) ? json.items[0].colors : [];
+  return raw.map((c) => ({ bid: String(c.id ?? ''), name: String(c.name ?? '').trim(), score: Number(c.score ?? 0) }))
+    .filter((c) => c.name).sort((a, b) => b.score - a.score);
+}
+
+export function normColorName(n) {
+  return String(n).toLowerCase().replace(/grey/g, 'gray').replace(/colou?r/g, '').replace(/[^a-z0-9]/g, '');
+}
+
+// Brickognize colour ids are not Rebrickable ids, so match by name (BrickLink and Rebrickable names mostly agree).
+// Returns { matched: [{...paletteColor, score, bname}], unmatched: [{name, score}] }
+export function mapBrickognizeColors(bcols, palette) {
+  const byName = new Map(palette.map((c) => [normColorName(c.name), c]));
+  const matched = [], unmatched = [], seen = new Set();
+  for (const b of bcols) {
+    const hit = byName.get(normColorName(b.name));
+    if (hit) { if (!seen.has(hit.id)) { seen.add(hit.id); matched.push({ ...hit, score: b.score, bname: b.name }); } }
+    else unmatched.push({ name: b.name, score: b.score });
+  }
+  return { matched, unmatched };
 }

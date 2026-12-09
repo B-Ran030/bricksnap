@@ -3,6 +3,7 @@ import {
   collectionToCsv, csvToItems, addToCollection, mergeItems, collectionKey,
   parseBrickognize, StillnessDetector, heardStopWord, cropRect, frameDiff, stdev,
   estimateBrickColor, nearestColorsLab, LoudnessDetector, recolorPixels,
+  parseBrickognizeColors, mapBrickognizeColors,
 } from './core.js';
 
 const $ = (id) => document.getElementById(id);
@@ -180,12 +181,13 @@ async function processCanvas(canvas, source) {
     lastRequestAt = Date.now();
     const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
     const fd = new FormData(); fd.append('query_image', blob, 'snap.jpg');
-    const res = await fetch(settings.apiBase + '/predict/parts/', { method: 'POST', body: fd });
+    const q = settings.brickognizeColor ? '?predict_color=true&top_k_colors=5' : '';
+    const res = await fetch(settings.apiBase + '/predict/parts/' + q, { method: 'POST', body: fd });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const json = await res.json();
     const cands = parseBrickognize(json);
     if (!cands.length) { toast('No match. Try a plainer background or closer view.'); listener.stop(); detector.reset(); return; }
-    openValidation(cands, sampleColor(canvas), json);
+    openValidation(cands, sampleColor(canvas), json, mapBrickognizeColors(parseBrickognizeColors(json), palette));
   } catch (e) {
     listener.stop(); detector.reset();
     toast(/Failed to fetch|NetworkError|Load failed/i.test(String(e)) ? 'Network or CORS error talking to Brickognize (see README: proxy)' : 'Recognition failed: ' + e.message, 4200);
@@ -314,10 +316,14 @@ async function updateMicStatus() {
 const PAD = ['1','2','3','4','5','6','7','8','9','C','0','⌫'];
 $('v-pad').innerHTML = PAD.map((k) => `<button type="button" data-k="${k}" class="${k === 'C' ? 'clr' : ''}">${k}</button>`).join('');
 
-function openValidation(cands, est, rawJson) {
-  const guess = est ? nearestColorsLab(est.rgb, palette, 4) : [];
+function openValidation(cands, est, rawJson, bc = { matched: [], unmatched: [] }) {
+  // Brickognize's colours come first and decide the default; the camera estimate is only a fallback.
+  const bk = bc.matched;
+  const cam = est ? nearestColorsLab(est.rgb, palette, bk.length ? 2 : 4) : [];
+  const guess = [...bk.map((c) => ({ ...c, src: 'bk' })), ...cam.filter((c) => !bk.some((b) => b.id === c.id)).map((c) => ({ ...c, src: 'cam' }))];
+  const selColor = bk.length ? bk[0].id : (est && !est.weak ? (cam[0]?.id ?? null) : null);
   session = {
-    cands, idx: 0, est, guess, selColor: est && !est.weak ? (guess[0]?.id ?? null) : null, count: 1, typed: false, multi: false,
+    cands, idx: 0, est, guess, bk, bkUnmatched: bc.unmatched, selColor, count: 1, typed: false, multi: false,
     tallies: {}, countdownEnd: 0, rafId: 0, cancelled: false, raw: rawJson, extra: [],
   };
   $('v-raw').hidden = true; $('v-raw').textContent = JSON.stringify(rawJson, null, 2).slice(0, 6000);
@@ -380,7 +386,11 @@ function renderValidation() {
   const have = s.selColor != null ? haveQty(c.part, s.selColor) : 0;
   $('v-have').textContent = have ? `You already have ${have} in ${colorName(s.selColor)}` : '';
   const smp = $('v-sample');
-  if (s.est) { const [r, g, b] = s.est.rgb; smp.innerHTML = `<span class="swatch big" style="background:rgb(${r},${g},${b})"></span> Camera saw this${s.est.weak ? ' (weak: pale or white brick, please pick the colour)' : ''}`; } else smp.textContent = 'No colour sample: please pick the colour';
+  const camSw = s.est ? `<span class="swatch big" style="background:rgb(${s.est.rgb.join(',')})"></span>` : '';
+  const unk = s.bkUnmatched.length ? ` · Brickognize also said ${s.bkUnmatched.map((u) => esc(u.name)).join(', ')} (load colors.csv in Settings to use)` : '';
+  if (s.bk.length) smp.innerHTML = `Colour from Brickognize${camSw ? ` · ${camSw} camera saw` : ''}${unk}`;
+  else if (s.est) smp.innerHTML = `${camSw} No Brickognize colour: camera estimate${s.est.weak ? ' (weak: pale or white brick, please pick the colour)' : ''}${unk}`;
+  else smp.innerHTML = 'No colour detected: please pick the colour' + unk;
 
   $('v-alts').innerHTML = s.cands.slice(0, 5).map((a, i) => `<button type="button" class="alt ${i === s.idx ? 'on' : ''}" data-i="${i}">#${esc(a.part)} · ${Math.round(a.score * 100)}%</button>`).join('');
 
@@ -389,7 +399,8 @@ function renderValidation() {
   $('v-colors').innerHTML = ids.map((id) => {
     const col = colorById(id); if (!col) return '';
     const isSel = s.multi ? !!s.tallies[id] : id === s.selColor;
-    const detected = s.guess.some((g) => g.id === id) ? '<small>★ detected</small>' : '';
+    const g = s.guess.find((x) => x.id === id);
+    const detected = !g ? '' : g.src === 'bk' ? `<small>★ Brickognize ${Math.round(g.score * 100)}%</small>` : '<small>camera</small>';
     return `<button type="button" class="color ${isSel ? 'sel' : ''}" data-c="${id}" style="background:#${col.hex};--ink:${inkFor(col.hex)}">${esc(col.name)}${detected}${s.multi && s.tallies[id] ? `<span class="tally">${s.tallies[id]}</span>` : ''}</button>`;
   }).join('');
 
@@ -554,7 +565,7 @@ function fillSettings() {
   $('s-autosnap').checked = settings.autoSnap; $('s-autoadd').checked = settings.autoAdd;
   $('s-stopwords').value = settings.stopWords.join(', ');
   $('s-apibase').value = settings.apiBase; $('s-csvheader').value = settings.csvHeader.join(', '); $('s-haptics').checked = settings.haptics;
-  $('s-soundstop').checked = settings.soundStop; updateMicStatus();
+  $('s-soundstop').checked = settings.soundStop; $('s-bkcolor').checked = settings.brickognizeColor; updateMicStatus();
   $('colors-info').textContent = palette === BUILTIN_COLORS ? `Using ${BUILTIN_COLORS.length} built-in common colours.` : `Using ${palette.length} imported colours.`;
 }
 for (const [i, o] of bind) $(i).addEventListener('input', () => { $(o).textContent = $(i).value; if (i === 's-scan') { settings.scanSizePct = Number($(i).value); applyScanSize(); } });
@@ -575,7 +586,7 @@ $('settings-form').addEventListener('submit', (e) => {
     ...settings,
     scanSizePct: $('s-scan').value, autoSnapSeconds: $('s-snapsec').value, motionThreshold: $('s-motion').value, minContrast: $('s-contrast').value,
     autoAddSeconds: $('s-addsec').value, autoAddMinScore: Number($('s-minscore').value) / 100, validateRotation: $('s-rot').value,
-    rotateCameraUi: $('s-rotcam').checked, autoSnap: $('s-autosnap').checked, autoAdd: $('s-autoadd').checked, soundStop: $('s-soundstop').checked,
+    rotateCameraUi: $('s-rotcam').checked, autoSnap: $('s-autosnap').checked, autoAdd: $('s-autoadd').checked, soundStop: $('s-soundstop').checked, brickognizeColor: $('s-bkcolor').checked,
     stopWords: $('s-stopwords').value.split(','), apiBase: $('s-apibase').value.trim(), csvHeader: header, haptics: $('s-haptics').checked,
   });
   saveSettings(); syncQuick(); applyScanSize(); applyRotations(); toast('Settings saved', 1400);
