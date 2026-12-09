@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   autoAdd: false,
   autoAddSeconds: 3,        // countdown before auto add (1-10)
   autoAddMinScore: 0.6,     // never auto add below this match score (0-1)
+  soundStop: true,          // if speech recognition is unavailable, any sustained loud sound stops auto-add
   stopWords: ['stop', 'pause'],
   apiBase: 'https://api.brickognize.com', // can be pointed at your own proxy if the browser blocks it (CORS)
   csvHeader: ['Part', 'Color', 'Quantity'], // Rebrickable parts-list import header (verify on their import page)
@@ -32,6 +33,7 @@ export function normalizeSettings(raw) {
   s.minContrast = clamp(s.minContrast, 0, 60);
   s.autoAddSeconds = clamp(s.autoAddSeconds, 1, 10);
   s.autoAddMinScore = clamp(s.autoAddMinScore, 0, 1);
+  s.soundStop = s.soundStop !== false;
   s.stopWords = Array.isArray(s.stopWords)
     ? s.stopWords.map((w) => String(w).trim().toLowerCase()).filter(Boolean)
     : DEFAULT_SETTINGS.stopWords;
@@ -261,4 +263,105 @@ export function stdev(arr) {
   let m = 0; for (const v of arr) m += v; m /= arr.length;
   let s = 0; for (const v of arr) s += (v - m) * (v - m);
   return Math.sqrt(s / arr.length);
+}
+
+/* ---------- Colour estimation (CIE Lab, background-aware, white-balanced) ---------- */
+
+export function rgbToLab([r, g, b]) {
+  const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const R = f(r), G = f(g), B = f(b);
+  const X = (R * 0.4124564 + G * 0.3575761 + B * 0.1804375) / 0.95047;
+  const Y = R * 0.2126729 + G * 0.7151522 + B * 0.072175;
+  const Z = (R * 0.0193339 + G * 0.119192 + B * 0.9503041) / 1.08883;
+  const h = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = h(X), fy = h(Y), fz = h(Z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+export function labDistance(a, b, wL = 1) {
+  return Math.hypot((a[0] - b[0]) * wL, a[1] - b[1], a[2] - b[2]);
+}
+
+const labCache = new WeakMap();
+function paletteLab(c) {
+  let l = labCache.get(c);
+  if (!l) { l = rgbToLab(hexToRgb(c.hex)); labCache.set(c, l); }
+  return l;
+}
+
+// Lightness is down-weighted because phone exposure and shadows change it far more than hue/chroma.
+export function nearestColorsLab(rgb, palette, n = 3, wL = 0.55) {
+  const lab = rgbToLab(rgb);
+  return palette.filter((c) => !c.isTrans)
+    .map((c) => ({ ...c, dist: labDistance(lab, paletteLab(c), wL) }))
+    .sort((a, b) => a.dist - b.dist).slice(0, n);
+}
+
+const median = (a) => { const s = Float64Array.from(a).sort(); return s[s.length >> 1]; };
+
+// data: RGBA bytes of a square crop of the scan area. Assumes the brick sits roughly in the middle on a plain,
+// lighter background (white paper is ideal). Returns { rgb, weak } or null for an unusable image.
+export function estimateBrickColor(data, w, h) {
+  if (!data || !data.length) return null;
+  const ring = Math.max(2, Math.round(Math.min(w, h) * 0.06));
+  const bgR = [], bgG = [], bgB = [];
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+    if (x < ring || y < ring || x >= w - ring || y >= h - ring) { const i = (y * w + x) * 4; bgR.push(data[i]); bgG.push(data[i + 1]); bgB.push(data[i + 2]); }
+  }
+  if (bgR.length < 8) return null;
+  const bg = [median(bgR), median(bgG), median(bgB)];
+  // White balance from the paper: only when the border looks like a bright, fairly neutral surface.
+  let gains = [1, 1, 1];
+  if (Math.min(...bg) > 110 && Math.max(...bg) - Math.min(...bg) < 80) {
+    // per-channel gain: removes colour cast AND brings under-exposed paper back to a standard bright level
+    gains = bg.map((v) => Math.min(2.2, Math.max(0.7, 235 / Math.max(v, 1))));
+  }
+  const wb = (r, g, b) => [Math.min(255, r * gains[0]), Math.min(255, g * gains[1]), Math.min(255, b * gains[2])];
+  const bgLab = rgbToLab(wb(...bg));
+  const x0 = Math.round(w * 0.2), x1 = Math.round(w * 0.8), y0 = Math.round(h * 0.2), y1 = Math.round(h * 0.8);
+  const px = []; let total = 0;
+  for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+    total++;
+    const i = (y * w + x) * 4, rgb = wb(data[i], data[i + 1], data[i + 2]), lab = rgbToLab(rgb);
+    if (labDistance(lab, bgLab) < 14) continue;                       // looks like background / soft shadow on it
+    if (lab[0] > 94 && Math.hypot(lab[1], lab[2]) < 8) continue;      // specular glare
+    px.push({ rgb, lab });
+  }
+  if (px.length < Math.max(12, total * 0.04)) return { rgb: wb(...bg).map(Math.round), weak: true }; // white brick on white paper, or nothing there
+  // two-cluster split on lightness/colour, then keep the bigger cluster (drops shadow side + highlights)
+  let lo = px[0], hi = px[0];
+  for (const p of px) { if (p.lab[0] < lo.lab[0]) lo = p; if (p.lab[0] > hi.lab[0]) hi = p; }
+  let c0 = lo.lab.slice(), c1 = hi.lab.slice(), a = [], b2 = [];
+  for (let it = 0; it < 5; it++) {
+    a = []; b2 = [];
+    for (const p of px) (labDistance(p.lab, c0) <= labDistance(p.lab, c1) ? a : b2).push(p);
+    const mean = (arr, fb) => arr.length ? [0, 1, 2].map((k) => arr.reduce((s, p) => s + p.lab[k], 0) / arr.length) : fb;
+    c0 = mean(a, c0); c1 = mean(b2, c1);
+  }
+  const keep = a.length >= b2.length ? a : b2;
+  const rgb = [0, 1, 2].map((k) => Math.round(median(keep.map((p) => p.rgb[k]))));
+  return { rgb, weak: false };
+}
+
+/* ---------- Loudness detector (stop-on-sound fallback when speech recognition is unavailable) ---------- */
+
+export class LoudnessDetector {
+  constructor(o = {}) {
+    this.ignoreMs = o.ignoreMs ?? 500;     // ignore the app's own beep and the first moments
+    this.baselineMs = o.baselineMs ?? 400; // measure room noise
+    this.ratio = o.ratio ?? 2.5;
+    this.floor = o.floor ?? 0.03;
+    this.needed = o.needed ?? 2;           // consecutive loud samples
+    this.reset();
+  }
+  reset() { this.t0 = null; this.sum = 0; this.n = 0; this.run = 0; }
+  update(rms, now) {
+    if (this.t0 == null) this.t0 = now;
+    const t = now - this.t0;
+    if (t < this.ignoreMs) return false;
+    if (t < this.ignoreMs + this.baselineMs) { this.sum += rms; this.n++; return false; }
+    const base = this.n ? this.sum / this.n : 0, thr = Math.max(this.floor, base * this.ratio);
+    this.run = rms > thr ? this.run + 1 : 0;
+    return this.run >= this.needed;
+  }
 }

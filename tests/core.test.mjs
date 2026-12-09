@@ -117,3 +117,74 @@ test('nearest color picks Magenta for a magenta-ish sample and parses colors.csv
   assert.equal(cols.length, 2);
   assert.equal(cols[1].isTrans, true);
 });
+
+import { estimateBrickColor, nearestColorsLab, rgbToLab, labDistance, LoudnessDetector } from '../js/core.js';
+
+test('LoudnessDetector ignores its own beep and room noise, triggers on a real sound', () => {
+  const d = new LoudnessDetector({ ignoreMs: 500, baselineMs: 400, ratio: 2.5, floor: 0.03, needed: 2 });
+  let fired = false;
+  for (let t = 0; t < 500; t += 50) fired ||= d.update(0.5, t);          // loud beep inside ignore window
+  for (let t = 500; t < 900; t += 50) fired ||= d.update(0.01, t);       // quiet room baseline
+  for (let t = 900; t < 1500; t += 50) fired ||= d.update(0.012, t);     // normal noise
+  assert.equal(fired, false);
+  assert.equal(d.update(0.2, 1500), false);                              // one spike is not enough
+  assert.equal(d.update(0.2, 1550), true);                               // sustained -> stop
+});
+
+// ---- colour estimation on simulated photos: brick on white paper under different lighting ----
+function renderBrick(hex, light, size = 96) {
+  const [r0, g0, b0] = hexToRgb(hex); const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4, inBrick = x > size * 0.3 && x < size * 0.7 && y > size * 0.3 && y < size * 0.7;
+    let c;
+    if (inBrick) {
+      const shade = 1.08 - 0.28 * ((y - size * 0.3) / (size * 0.4));              // lit top, darker bottom
+      const hl = (Math.hypot(x - size * 0.42, y - size * 0.38) < 5) ? 55 : 0;     // specular spot
+      c = [r0 * shade + hl, g0 * shade + hl, b0 * shade + hl];
+    } else {
+      const shadow = (y > size * 0.7 && x > size * 0.3 && x < size * 0.8) ? 0.82 : 1; // soft shadow on paper
+      c = [245 * shadow, 245 * shadow, 245 * shadow];
+    }
+    for (let k = 0; k < 3; k++) data[i + k] = Math.max(0, Math.min(255, c[k] * light[k]));
+    data[i + 3] = 255;
+  }
+  return data;
+}
+const LIGHTS = { neutral: [1, 1, 1], dim: [0.72, 0.72, 0.72], bright: [1.0, 1.0, 1.0].map((v) => v * 1.0), warm: [1.0, 0.93, 0.8], cool: [0.85, 0.95, 1.0] };
+function oldGuess(data, size) { // the previous approach: median of the centre pixels, RGB distance
+  const rs = [], gs = [], bs = []; const m = Math.round(size * 0.3);
+  for (let y = m; y < size - m; y++) for (let x = m; x < size - m; x++) { const i = (y * size + x) * 4; if (Math.min(data[i], data[i + 1], data[i + 2]) > 215) continue; rs.push(data[i]); gs.push(data[i + 1]); bs.push(data[i + 2]); }
+  const md = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+  return nearestColors([md(rs), md(gs), md(bs)], BUILTIN_COLORS, 3);
+}
+
+test('colour estimation beats the old method under lighting changes (simulated photos)', () => {
+  let oldTop1 = 0, newTop1 = 0, oldTop3 = 0, newTop3 = 0, n = 0; const misses = [];
+  const palette = BUILTIN_COLORS.filter((c) => c.id !== 15); // white brick on white paper is a special case, tested below
+  for (const col of palette) for (const [ln, light] of Object.entries(LIGHTS)) {
+    const data = renderBrick(col.hex, light); n++;
+    const o = oldGuess(data, 96).map((c) => c.id);
+    const est = estimateBrickColor(data, 96, 96);
+    const nw = nearestColorsLab(est.rgb, BUILTIN_COLORS, 3).map((c) => c.id);
+    if (o[0] === col.id) oldTop1++; if (o.includes(col.id)) oldTop3++;
+    if (nw[0] === col.id) newTop1++; if (nw.includes(col.id)) newTop3++; else misses.push(`${col.name}/${ln}->${nw.join(',')}`);
+  }
+  console.log(`# colour accuracy over ${n} simulated photos: old top1 ${(100 * oldTop1 / n).toFixed(0)}% top3 ${(100 * oldTop3 / n).toFixed(0)}% | new top1 ${(100 * newTop1 / n).toFixed(0)}% top3 ${(100 * newTop3 / n).toFixed(0)}%`);
+  console.log('# new top-3 misses: ' + misses.join(' | '));
+  assert.ok(newTop1 > oldTop1, 'new top-1 should beat old');
+  assert.ok(newTop3 >= oldTop3, 'new top-3 should not be worse');
+  assert.ok(newTop3 / n >= 0.9, `new top-3 accuracy ${newTop3 / n}`);
+});
+
+test('white brick on white paper yields a weak White/neutral guess, not a random colour', () => {
+  const est = estimateBrickColor(renderBrick('FFFFFF', LIGHTS.neutral), 96, 96);
+  const top = nearestColorsLab(est.rgb, BUILTIN_COLORS, 3).map((c) => c.id);
+  assert.ok(est.weak || top.includes(15), JSON.stringify({ est, top }));
+  assert.ok(top.includes(15) || top.includes(71) || top.includes(7), 'expected a white/grey family guess ' + top);
+});
+
+test('fresh settings enable the loud-sound fallback by default and keep an explicit off', () => {
+  assert.equal(normalizeSettings().soundStop, true);
+  assert.equal(normalizeSettings({}).soundStop, true);
+  assert.equal(normalizeSettings({ soundStop: false }).soundStop, false);
+});

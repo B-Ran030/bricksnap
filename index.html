@@ -84,6 +84,7 @@
             <button id="mode-multi" class="seg-btn">Multi Tap</button>
           </div>
           <div id="v-alts" class="alts"></div>
+          <div id="v-sample" class="sample"></div>
           <div id="v-colors" class="colors"></div>
           <select id="v-more-colors" class="more-colors" aria-label="More colours"></select>
         </div>
@@ -147,7 +148,9 @@
             <input type="range" id="s-minscore" min="0" max="100" step="5"></label>
           <label>Stop words (comma separated)
             <input type="text" id="s-stopwords" placeholder="stop, pause" autocapitalize="off" autocomplete="off"></label>
-          <small id="speech-support"></small>
+          <button type="button" id="btn-mic" class="btn">Enable microphone</button>
+          <small id="mic-status"></small>
+          <label class="row"><input type="checkbox" id="s-soundstop"> If word recognition is unavailable, stop on any loud sound or voice</label>
         </fieldset>
 
         <fieldset>

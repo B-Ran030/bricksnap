@@ -1,7 +1,8 @@
 import {
-  DEFAULT_SETTINGS, normalizeSettings, BUILTIN_COLORS, parseColorsCsv, hexToRgb, nearestColors,
+  DEFAULT_SETTINGS, normalizeSettings, BUILTIN_COLORS, parseColorsCsv, hexToRgb,
   collectionToCsv, csvToItems, addToCollection, mergeItems, collectionKey,
   parseBrickognize, StillnessDetector, heardStopWord, cropRect, frameDiff, stdev,
+  estimateBrickColor, nearestColorsLab, LoudnessDetector,
 } from './core.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +31,7 @@ function toast(msg, ms = 2600) {
 }
 let audioCtx;
 function beep(freq = 880, dur = 0.08) {
-  if (!settings.haptics) return;
+  if (!settings.haptics || sound.wanted) return;
   try { navigator.vibrate?.(30); } catch {}
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -83,7 +84,7 @@ function stopCamera() {
 function setStatus(msg) { const s = $('cam-status'); s.textContent = msg; s.hidden = !msg; }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (stream) { stopCamera(); } } else if (cameraWanted && $('view-camera').classList.contains('active') && !session) startCamera();
+  if (document.hidden) { listener.stop(); mic.release(); if (stream) { stopCamera(); } } else if (cameraWanted && $('view-camera').classList.contains('active') && !session) startCamera();
 });
 
 $('btn-flip').addEventListener('click', async (e) => { e.stopPropagation(); facing = facing === 'environment' ? 'user' : 'environment'; stopCamera(); await startCamera(); });
@@ -143,17 +144,10 @@ function captureCrop() {
 }
 
 function sampleColor(canvas) {
-  const n = canvas.width, m = Math.round(n * 0.3), w = n - 2 * m;
-  const d = canvas.getContext('2d').getImageData(m, m, w, w).data;
-  const rs = [], gs = [], bs = [];
-  for (let i = 0; i < d.length; i += 16) {
-    const r = d[i], g = d[i + 1], b = d[i + 2];
-    if (Math.min(r, g, b) > 215) continue; // white paper
-    rs.push(r); gs.push(g); bs.push(b);
-  }
-  if (rs.length < 20) return null;
-  const med = (a) => a.sort((x, y) => x - y)[a.length >> 1];
-  return [med(rs), med(gs), med(bs)];
+  // Background-aware, white-balanced estimate (see core.js). Returns { rgb, weak } or null.
+  const n = 96, c = document.createElement('canvas'); c.width = c.height = n;
+  const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(canvas, 0, 0, n, n);
+  return estimateBrickColor(cx.getImageData(0, 0, n, n).data, n, n);
 }
 
 async function snap(source) {
@@ -178,8 +172,8 @@ let lastRequestAt = 0;
 async function processCanvas(canvas, source) {
   busy = true; beep(660, 0.05);
   setStatus('Identifying…');
-  speech.pending = null; speech.onHeard = null;
-  if (settings.autoAdd) speech.start(); // start listening right away so a quick "stop" is not missed
+  listener.clearPending(); listener.setHandler(null);
+  if (settings.autoAdd) listener.start(); // start listening right away so a quick "stop" is not missed
   try {
     const wait = 600 - (Date.now() - lastRequestAt); // be gentle with the free community API
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -190,11 +184,10 @@ async function processCanvas(canvas, source) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const json = await res.json();
     const cands = parseBrickognize(json);
-    if (!cands.length) { toast('No match. Try a plainer background or closer view.'); speech.stop(); detector.reset(); return; }
-    const rgb = sampleColor(canvas);
-    openValidation(cands, rgb, json);
+    if (!cands.length) { toast('No match. Try a plainer background or closer view.'); listener.stop(); detector.reset(); return; }
+    openValidation(cands, sampleColor(canvas), json);
   } catch (e) {
-    speech.stop(); detector.reset();
+    listener.stop(); detector.reset();
     toast(/Failed to fetch|NetworkError|Load failed/i.test(String(e)) ? 'Network or CORS error talking to Brickognize (see README: proxy)' : 'Recognition failed: ' + e.message, 4200);
   } finally { busy = false; setStatus(''); }
 }
@@ -247,27 +240,89 @@ const speech = {
       rec.start();
     } catch { /* already started or unsupported */ }
   },
-  stop() { this.wanted = false; try { this.rec?.abort(); } catch {} this.rec = null; },
-  async prime() { // call from a user gesture so the permission prompt can appear
-    if (!SR) return;
-    try { const m = await navigator.mediaDevices.getUserMedia({ audio: true }); m.getTracks().forEach((t) => t.stop()); } catch { toast('Microphone permission is needed for stop words.', 3500); }
-  },
+  stop() { this.wanted = false; try { this.rec?.abort(); } catch {} this.rec = null; }
 };
+
+/* ---------- microphone permission + loud-sound fallback ---------- */
+const mic = {
+  stream: null, state: 'not asked yet',
+  async request({ keep = false } = {}) {
+    if (this.stream) return true;
+    if (!navigator.mediaDevices?.getUserMedia) { this.state = 'not supported here'; return false; }
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      this.state = 'allowed';
+      if (keep) this.stream = st; else st.getTracks().forEach((t) => t.stop());
+      return true;
+    } catch (e) { this.state = e && e.name === 'NotAllowedError' ? 'blocked' : 'unavailable (' + (e && e.name || 'error') + ')'; return false; }
+  },
+  release() { if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; } },
+};
+
+// Used only when this browser has no speech recognition: any sustained loud sound or voice counts as "stop".
+const sound = {
+  wanted: false, onHeard: null, pending: null, timer: null, an: null, src: null, buf: null, det: new LoudnessDetector(),
+  async start() {
+    if (this.wanted) return; this.wanted = true; this.det.reset();
+    if (!(await mic.request({ keep: true })) || !this.wanted) { this.wanted = false; return; }
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.resume().catch(() => {});
+      this.src = audioCtx.createMediaStreamSource(mic.stream); this.an = audioCtx.createAnalyser(); this.an.fftSize = 1024;
+      this.src.connect(this.an); this.buf = new Float32Array(this.an.fftSize);
+      this.timer = setInterval(() => {
+        this.an.getFloatTimeDomainData(this.buf);
+        let sum = 0; for (let i = 0; i < this.buf.length; i++) sum += this.buf[i] * this.buf[i];
+        if (this.det.update(Math.sqrt(sum / this.buf.length), performance.now())) {
+          this.det.reset();
+          if (this.onHeard) this.onHeard(null); else this.pending = 'sound';
+        }
+      }, 60);
+    } catch { this.wanted = false; }
+  },
+  stop() { this.wanted = false; clearInterval(this.timer); this.timer = null; try { this.src?.disconnect(); } catch {} this.src = null; },
+};
+
+const listener = {
+  get active() { return SR ? speech : (settings.soundStop ? sound : null); },
+  start() { this.active?.start(); },
+  stop() { speech.stop(); sound.stop(); },
+  setHandler(f) { speech.onHeard = f; sound.onHeard = f; },
+  takePending() { const p = speech.pending || sound.pending; speech.pending = sound.pending = null; return p; },
+  clearPending() { speech.pending = sound.pending = null; },
+};
+const heardMsg = (w) => (w ? `Heard “${w}”: auto-add stopped` : 'Heard a sound: auto-add stopped');
+
+// Must be called from a tap so the browser is allowed to show its permission prompt.
+async function enableMic(showToast = true) {
+  const ok = await mic.request({ keep: false });
+  updateMicStatus();
+  if (showToast) toast(ok ? 'Microphone ready' : 'Microphone ' + mic.state + '. See Settings > Auto-add.', 3800);
+  return ok;
+}
+async function updateMicStatus() {
+  let perm = '';
+  try { const r = await navigator.permissions?.query({ name: 'microphone' }); if (r) perm = r.state; } catch {}
+  const bits = [`Microphone: ${perm || mic.state}`, `Word recognition: ${SR ? 'available' : 'NOT available in this browser/app'}`];
+  if (!SR) bits.push(settings.soundStop ? 'Fallback active: any loud sound or voice stops auto-add.' : 'Fallback off: you can only cancel by touching the screen.');
+  if (perm === 'denied' || mic.state === 'blocked') bits.push('Blocked: allow the microphone for this site in your phone’s Safari settings, then reload.');
+  const el = $('mic-status'); if (el) el.textContent = bits.join(' · ');
+}
 
 /* ---------- validation screen ---------- */
 const PAD = ['1','2','3','4','5','6','7','8','9','C','0','⌫'];
 $('v-pad').innerHTML = PAD.map((k) => `<button type="button" data-k="${k}" class="${k === 'C' ? 'clr' : ''}">${k}</button>`).join('');
 
-function openValidation(cands, rgb, rawJson) {
-  const guess = rgb ? nearestColors(rgb, palette, 3) : [];
+function openValidation(cands, est, rawJson) {
+  const guess = est ? nearestColorsLab(est.rgb, palette, 4) : [];
   session = {
-    cands, idx: 0, rgb, guess, selColor: guess[0]?.id ?? null, count: 1, typed: false, multi: false,
+    cands, idx: 0, est, guess, selColor: est && !est.weak ? (guess[0]?.id ?? null) : null, count: 1, typed: false, multi: false,
     tallies: {}, countdownEnd: 0, rafId: 0, cancelled: false, raw: rawJson, extra: [],
   };
   $('v-raw').hidden = true; $('v-raw').textContent = JSON.stringify(rawJson, null, 2).slice(0, 6000);
   $('validate').hidden = false; applyRotations();
   renderValidation();
-  if (settings.autoAdd) startCountdown(); else speech.stop();
+  if (settings.autoAdd) startCountdown(); else listener.stop();
 }
 
 function curCand() { return session.cands[session.idx]; }
@@ -287,6 +342,8 @@ function renderValidation() {
   $('v-name').textContent = c.name || ('Part ' + c.part);
   const have = s.selColor != null ? haveQty(c.part, s.selColor) : 0;
   $('v-have').textContent = have ? `You already have ${have} in ${colorName(s.selColor)}` : '';
+  const smp = $('v-sample');
+  if (s.est) { const [r, g, b] = s.est.rgb; smp.innerHTML = `<span class="swatch big" style="background:rgb(${r},${g},${b})"></span> Camera saw this${s.est.weak ? ' (weak: pale or white brick, please pick the colour)' : ''}`; } else smp.textContent = 'No colour sample: please pick the colour';
 
   $('v-alts').innerHTML = s.cands.slice(0, 5).map((a, i) => `<button type="button" class="alt ${i === s.idx ? 'on' : ''}" data-i="${i}">#${esc(a.part)} · ${Math.round(a.score * 100)}%</button>`).join('');
 
@@ -347,13 +404,14 @@ function commitValidation(auto) {
     addToCollection(collection, { part: c.part, colorId, qty, name: c.name, category: c.category, img: c.img }); total += qty;
   }
   if (!total) return;
-  saveCollection(); beep(auto ? 990 : 780, 0.09);
+  saveCollection();
   closeValidation(`Added ${total} × #${c.part}${auto ? ' (auto)' : ''}`);
+  beep(auto ? 990 : 780, 0.09);
 }
 
 function closeValidation(msg) {
   if (!session) return;
-  cancelAnimationFrame(session.rafId); speech.stop(); speech.onHeard = null;
+  cancelAnimationFrame(session.rafId); listener.stop(); listener.setHandler(null);
   session = null; $('validate').hidden = true; $('v-countdown').hidden = true;
   detector.reset(); prevGray = null;
   if (msg) toast(msg, 1600);
@@ -366,15 +424,16 @@ function startCountdown() {
   const cd = $('v-countdown'); cd.hidden = false; cd.classList.remove('paused');
   if (c.score < settings.autoAddMinScore) { pauseCountdown(`Match ${Math.round(c.score * 100)}% is below your ${Math.round(settings.autoAddMinScore * 100)}% auto-add limit`); return; }
   if (s.selColor == null && !s.multi) { pauseCountdown('No colour detected: pick one'); return; }
-  speech.onHeard = (w) => pauseCountdown(`Heard “${w}”: auto-add stopped`);
-  if (speech.pending) { const w = speech.pending; speech.pending = null; pauseCountdown(`Heard “${w}”: auto-add stopped`); return; }
-  speech.start();
+  listener.setHandler((w) => pauseCountdown(heardMsg(w)));
+  const pend = listener.takePending();
+  if (pend) { pauseCountdown(heardMsg(pend === 'sound' ? null : pend)); return; }
+  listener.start();
   s.countdownEnd = performance.now() + settings.autoAddSeconds * 1000;
   const tick = () => {
     if (!session || session !== s || s.cancelled) return;
     const left = s.countdownEnd - performance.now();
     $('v-countdown-bar').style.transform = `scaleX(${Math.max(0, left) / (settings.autoAddSeconds * 1000)})`;
-    $('v-countdown-text').textContent = SR ? `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… say “${settings.stopWords[0] || 'stop'}” or tap to cancel` : `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… tap to cancel`;
+    $('v-countdown-text').textContent = SR ? `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… say “${settings.stopWords[0] || 'stop'}” or tap to cancel` : settings.soundStop ? `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… make a sound or tap to cancel` : `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… tap to cancel`;
     if (left <= 0) { commitValidation(true); return; }
     s.rafId = requestAnimationFrame(tick);
   };
@@ -382,7 +441,7 @@ function startCountdown() {
 }
 function pauseCountdown(msg) {
   if (!session) return;
-  session.cancelled = true; cancelAnimationFrame(session.rafId); speech.stop();
+  session.cancelled = true; cancelAnimationFrame(session.rafId); listener.stop();
   const cd = $('v-countdown');
   if (settings.autoAdd || !cd.hidden) { cd.hidden = false; cd.classList.add('paused'); $('v-countdown-bar').style.transform = 'scaleX(1)'; $('v-countdown-text').textContent = msg; }
 }
@@ -450,12 +509,13 @@ function fillSettings() {
   $('s-autosnap').checked = settings.autoSnap; $('s-autoadd').checked = settings.autoAdd;
   $('s-stopwords').value = settings.stopWords.join(', ');
   $('s-apibase').value = settings.apiBase; $('s-csvheader').value = settings.csvHeader.join(', '); $('s-haptics').checked = settings.haptics;
-  $('speech-support').textContent = SR ? 'Voice stop words use your browser’s speech recognition. The first use asks for microphone access.' : 'This browser has no speech recognition: auto-add still works, but you can only cancel by tapping.';
+  $('s-soundstop').checked = settings.soundStop; updateMicStatus();
   $('colors-info').textContent = palette === BUILTIN_COLORS ? `Using ${BUILTIN_COLORS.length} built-in common colours.` : `Using ${palette.length} imported colours.`;
 }
 for (const [i, o] of bind) $(i).addEventListener('input', () => { $(o).textContent = $(i).value; if (i === 's-scan') { settings.scanSizePct = Number($(i).value); applyScanSize(); } });
 $('s-minscore').addEventListener('input', () => { $('o-minscore').textContent = $('s-minscore').value; });
-$('s-autoadd').addEventListener('change', (e) => { if (e.target.checked) speech.prime(); });
+$('s-autoadd').addEventListener('change', (e) => { if (e.target.checked) enableMic(); });
+$('btn-mic').addEventListener('click', () => enableMic());
 $('s-colorsfile').addEventListener('change', async (e) => {
   const f = e.target.files?.[0]; if (!f) return;
   const cols = parseColorsCsv(await f.text());
@@ -470,7 +530,7 @@ $('settings-form').addEventListener('submit', (e) => {
     ...settings,
     scanSizePct: $('s-scan').value, autoSnapSeconds: $('s-snapsec').value, motionThreshold: $('s-motion').value, minContrast: $('s-contrast').value,
     autoAddSeconds: $('s-addsec').value, autoAddMinScore: Number($('s-minscore').value) / 100, validateRotation: $('s-rot').value,
-    rotateCameraUi: $('s-rotcam').checked, autoSnap: $('s-autosnap').checked, autoAdd: $('s-autoadd').checked,
+    rotateCameraUi: $('s-rotcam').checked, autoSnap: $('s-autosnap').checked, autoAdd: $('s-autoadd').checked, soundStop: $('s-soundstop').checked,
     stopWords: $('s-stopwords').value.split(','), apiBase: $('s-apibase').value.trim(), csvHeader: header, haptics: $('s-haptics').checked,
   });
   saveSettings(); syncQuick(); applyScanSize(); applyRotations(); toast('Settings saved', 1400);
@@ -484,7 +544,7 @@ $('btn-clear').addEventListener('click', () => {
 /* quick toggles on camera screen */
 function syncQuick() { $('q-autosnap').checked = settings.autoSnap; $('q-autoadd').checked = settings.autoAdd; }
 $('q-autosnap').addEventListener('change', (e) => { settings.autoSnap = e.target.checked; detector.reset(); prevGray = null; saveSettings(); });
-$('q-autoadd').addEventListener('change', (e) => { settings.autoAdd = e.target.checked; saveSettings(); if (e.target.checked) speech.prime(); });
+$('q-autoadd').addEventListener('change', (e) => { settings.autoAdd = e.target.checked; saveSettings(); if (e.target.checked) enableMic(); });
 
 /* ---------- boot ---------- */
 syncQuick(); applyScanSize(); applyRotations(); renderCollection();

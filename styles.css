@@ -104,24 +104,6 @@ main { position: relative; min-height: 0; }
 .v-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); overflow: auto; }
 .v-left, .v-right { padding: 12px; min-width: 0; min-height: 0; }
 .v-right { display: flex; flex-direction: column; gap: 10px; }
-@container (min-aspect-ratio: 11/10) {
-  .v-body { grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
-  .v-left { overflow-y: auto; }
-}
-@container (max-height: 480px) {
-  .v-head { padding: 8px 10px; gap: 10px; }
-  .v-head img { width: 56px; height: 56px; }
-  .v-meta h1 { font-size: 20px; margin: 4px 0 0; }
-  .v-left, .v-right { padding: 8px 10px; gap: 6px; }
-  .count-row { padding: 4px 10px; }
-  .count-row strong { font-size: 26px; }
-  .sq { height: 38px; width: 46px; }
-  .pad { gap: 5px; }
-  .pad button { font-size: 18px; }
-  .btn { min-height: 40px; }
-  .color { min-height: 52px; padding: 8px; }
-  .seg-btn { padding: 8px 12px; }
-}
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 10px; }
 .seg-btn { background: var(--panel); border: 0; padding: 10px 14px; font-weight: 700; color: var(--dim); }
 .seg-btn.on { background: var(--accent); color: var(--accent-ink); }
@@ -169,3 +151,35 @@ fieldset input[type=range] { width: 100%; accent-color: var(--accent); }
 small { color: var(--dim); }
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 84px); transform: translateX(-50%); background: #0b1118; border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; z-index: 50; max-width: 92vw; text-align: center; }
+
+.sample { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); margin-top: 8px; }
+.swatch.big { width: 26px; height: 26px; border-radius: 7px; }
+
+/* Responsive rules for the (possibly rotated) validation frame: keep last so they override the base rules above. */
+@container (min-aspect-ratio: 11/10) {
+  .v-body { grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .v-left { overflow-y: auto; }
+}
+@container (max-height: 480px) {
+  .v-head { padding: 8px 10px; gap: 10px; }
+  .v-head img { width: 56px; height: 56px; }
+  .v-meta h1 { font-size: 20px; margin: 4px 0 0; }
+  .v-left, .v-right { padding: 8px 10px; gap: 6px; }
+  .count-row { padding: 4px 10px; }
+  .count-row strong { font-size: 26px; }
+  .sq { height: 38px; width: 46px; }
+  .pad { gap: 5px; }
+  .pad button { font-size: 18px; }
+  .btn { min-height: 40px; }
+  .color { min-height: 40px; padding: 6px 8px; font-size: 14px; }
+  .color small { display: inline; font-size: 11px; margin-left: 4px; }
+  .colors { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin-top: 6px; }
+  .seg { margin-bottom: 6px; }
+  .seg-btn { padding: 6px 12px; }
+  .alt { padding: 4px 8px; }
+  .sample { margin-top: 4px; font-size: 12px; }
+  .swatch.big { width: 18px; height: 18px; }
+  .more-colors { margin-top: 6px; padding: 7px 10px; }
+}
+
+.color small { color: inherit; opacity: .85; }
