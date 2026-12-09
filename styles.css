@@ -185,3 +185,6 @@ small { color: var(--dim); }
 }
 
 .color small { color: inherit; opacity: .85; }
+
+.sample { display: block; line-height: 1.5; }
+.sample .swatch { display: inline-block; vertical-align: middle; margin: 0 4px; }
