@@ -11,6 +11,7 @@ Point at a loose brick, tap, confirm the part and colour, and it adds to your co
 - **Tap anywhere to snap**, with a one-handed layout and a pinned keypad.
 - **Scan area size**: Settings slider (25-100%) or pinch on the camera view.
 - **Validation screen orientation**: Portrait, Landscape (either edge) or Upside-down, independent of how you physically hold the phone. Optionally rotate the camera controls too.
+- **Settings pauses automation**: while the Settings screen is open, auto-snap is idle and any auto-add countdown freezes (it resumes with the time it had left when you close Settings).
 - **Auto-snap**: snaps when nothing moves in the scan area for X seconds (0.5-10 s, adjustable).
   - After a snap, something must move before it arms again, so the same brick is never scanned twice.
   - Blank paper/tray is ignored (adjustable contrast threshold).
@@ -18,6 +19,7 @@ Point at a loose brick, tap, confirm the part and colour, and it adds to your co
   - It will never auto-add a match below your minimum score (default 60%), and never when no colour could be read.
   - **Microphone:** turning Auto-add on asks for microphone access. Settings > Auto-add has an **Enable microphone** button and a status line that tells you whether the microphone is allowed and whether word recognition exists in your browser.
   - **If word recognition isn't available** (it may not be in an iPhone home-screen app), the app falls back to stopping on any sustained loud sound or voice. This can be turned off in Settings.
+- **Part picture in the detected colour**: the picture at the top left of the validation screen is recoloured to the colour you currently have selected, and updates when you pick another one.
 - **Colour detection** reads the brick against the plain background, corrects the white balance and exposure using the paper, and matches in the Lab colour space. The validation screen shows a **Camera saw** swatch so you can see what colour the camera actually measured. Single colour / Multi Tap entry and a full colour list let you correct it.
 - **Collection** grouped by Category > Part > Colour with search and +/- editing.
 - **Rebrickable CSV** export (`Part,Color,Quantity`) via the iPhone share sheet (choose *Save to Files*), and CSV import.
@@ -64,6 +66,8 @@ Because the repo is public, never put keys or personal data in it. BrickSnap sto
 - **Colours:** a small built-in colour list is included. For every Rebrickable colour, download `colors.csv` from Rebrickable's downloads page and load it in Settings.
 
 ## Known limits (please read)
+
+- **Part picture colour:** recolouring needs to read the picture's pixels, which only works if the image host allows it. If not, the app falls back to a simple tint, which comes out lighter and less accurate. A white or very pale part picture can't be recoloured.
 
 - **Not tested on a physical iPhone.** It was tested in desktop Chromium with a simulated camera and a mocked recognition API.
 - **Voice stop words** use the browser's speech recognition. Support in iOS Safari and in the installed home-screen app, and whether it works while the camera is running, are the least certain parts. If it is missing, the loud-sound fallback is used instead (it cannot tell words apart, so any loud noise stops auto-add). The loudness fallback was tested with a synthetic microphone, not a real one.

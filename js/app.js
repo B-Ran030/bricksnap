@@ -2,7 +2,7 @@ import {
   DEFAULT_SETTINGS, normalizeSettings, BUILTIN_COLORS, parseColorsCsv, hexToRgb,
   collectionToCsv, csvToItems, addToCollection, mergeItems, collectionKey,
   parseBrickognize, StillnessDetector, heardStopWord, cropRect, frameDiff, stdev,
-  estimateBrickColor, nearestColorsLab, LoudnessDetector,
+  estimateBrickColor, nearestColorsLab, LoudnessDetector, recolorPixels,
 } from './core.js';
 
 const $ = (id) => document.getElementById(id);
@@ -151,7 +151,7 @@ function sampleColor(canvas) {
 }
 
 async function snap(source) {
-  if (busy || session) return;
+  if (busy || session || dlg.open) return;
   const canvas = captureCrop();
   if (!canvas) { toast('Camera not ready yet'); return; }
   await processCanvas(canvas, source);
@@ -198,6 +198,7 @@ const mctx = mc.getContext('2d', { willReadFrequently: true });
 function startMotionLoop() {
   clearInterval(motionTimer);
   motionTimer = setInterval(() => {
+    if (dlg.open) { prevGray = null; detector.reset(); scanBox.classList.remove('armed'); return; } // Settings is up: auto-snap paused
     if (!stream || session || busy || !video.videoWidth) { prevGray = null; return; }
     if (!settings.autoSnap) { scanBox.classList.remove('armed'); return; }
     const r = stage.getBoundingClientRect();
@@ -325,6 +326,42 @@ function openValidation(cands, est, rawJson) {
   if (settings.autoAdd) startCountdown(); else listener.stop();
 }
 
+
+/* part picture shown in the colour the app thinks the part is */
+const partSrc = new Map(); // url -> Promise<{data,w,h} | null>  (null = picture can't be read pixel by pixel)
+function loadPartSource(url) {
+  if (!partSrc.has(url)) partSrc.set(url, new Promise((resolve) => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      try {
+        const k = Math.min(1, 160 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.max(1, Math.round(im.naturalWidth * k)), h = Math.max(1, Math.round(im.naturalHeight * k));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0, w, h);
+        resolve({ data: cx.getImageData(0, 0, w, h).data, w, h });
+      } catch { resolve(null); } // tainted canvas
+    };
+    im.onerror = () => resolve(null); // the image host does not allow cross-origin reads
+    im.src = url;
+  }));
+  return partSrc.get(url);
+}
+let paintToken = 0;
+async function paintPart(url, hex) {
+  const token = ++paintToken, wrap = $('v-imgwrap'), cv = $('v-canvas'), im = $('v-img');
+  wrap.hidden = !url; if (!url) return;
+  const src = await loadPartSource(url);
+  if (token !== paintToken) return; // a newer colour/candidate was chosen meanwhile
+  if (src && hex) {
+    const img = new ImageData(new Uint8ClampedArray(src.data), src.w, src.h);
+    recolorPixels(img.data, hexToRgb(hex)); // leaves a white-on-white picture unchanged
+    cv.width = src.w; cv.height = src.h; cv.getContext('2d').putImageData(img, 0, 0);
+    cv.hidden = false; im.hidden = true; wrap.classList.remove('blend'); return;
+  }
+  // Fallback (image host blocks pixel access): show the picture and let CSS tint it with a colour blend.
+  cv.hidden = true; if (im.getAttribute('src') !== url) im.src = url; im.hidden = false;
+  wrap.classList.add('blend'); wrap.style.setProperty('--tint', hex ? '#' + hex : 'transparent');
+}
+
 function curCand() { return session.cands[session.idx]; }
 function haveQty(part, colorId) { return collection[collectionKey(part, colorId)]?.qty || 0; }
 
@@ -336,7 +373,7 @@ function renderValidation() {
   vhead.style.color = sel ? inkFor(sel.hex) : '';
   $('v-add').style.setProperty('--vcolor', sel ? '#' + sel.hex : '');
   $('v-add').style.color = sel ? inkFor(sel.hex) : '';
-  $('v-img').src = c.img || ''; $('v-img').hidden = !c.img;
+  paintPart(c.img, sel ? sel.hex : null);
   $('v-part').textContent = '#' + c.part; $('v-cat').textContent = c.category || 'Part';
   $('v-score').textContent = Math.round(c.score * 100) + '% match';
   $('v-name').textContent = c.name || ('Part ' + c.part);
@@ -429,9 +466,17 @@ function startCountdown() {
   if (pend) { pauseCountdown(heardMsg(pend === 'sound' ? null : pend)); return; }
   listener.start();
   s.countdownEnd = performance.now() + settings.autoAddSeconds * 1000;
+  let lastTick = performance.now();
   const tick = () => {
     if (!session || session !== s || s.cancelled) return;
-    const left = s.countdownEnd - performance.now();
+    const nowT = performance.now();
+    if (dlg.open) { // Settings is up: freeze the countdown and give the time back when it closes
+      s.countdownEnd += nowT - lastTick; lastTick = nowT;
+      $('v-countdown-text').textContent = 'Auto-add paused while Settings is open';
+      s.rafId = requestAnimationFrame(tick); return;
+    }
+    lastTick = nowT;
+    const left = s.countdownEnd - nowT;
     $('v-countdown-bar').style.transform = `scaleX(${Math.max(0, left) / (settings.autoAddSeconds * 1000)})`;
     $('v-countdown-text').textContent = SR ? `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… say “${settings.stopWords[0] || 'stop'}” or tap to cancel` : settings.soundStop ? `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… make a sound or tap to cancel` : `Adding in ${Math.ceil(Math.max(0, left) / 1000)}… tap to cancel`;
     if (left <= 0) { commitValidation(true); return; }
@@ -535,7 +580,7 @@ $('settings-form').addEventListener('submit', (e) => {
   });
   saveSettings(); syncQuick(); applyScanSize(); applyRotations(); toast('Settings saved', 1400);
 });
-dlg.addEventListener('close', () => { settings = normalizeSettings(store.get('brs.settings', {})); applyScanSize(); });
+dlg.addEventListener('close', () => { settings = normalizeSettings(store.get('brs.settings', {})); applyScanSize(); detector.reset(); prevGray = null; });
 $('btn-clear').addEventListener('click', () => {
   if (!Object.keys(collection).length) { toast('Collection is already empty'); return; }
   if (confirm('Delete your whole collection? Export a CSV first if you want a backup.')) { collection = {}; saveCollection(); renderCollection(); toast('Collection cleared'); }

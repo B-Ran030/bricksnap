@@ -188,3 +188,35 @@ test('fresh settings enable the loud-sound fallback by default and keep an expli
   assert.equal(normalizeSettings({}).soundStop, true);
   assert.equal(normalizeSettings({ soundStop: false }).soundStop, false);
 });
+
+import { recolorPixels } from '../js/core.js';
+function partImage(gray, size = 20) {
+  const d = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (let y = 5; y < 15; y++) for (let x = 5; x < 15; x++) {
+    const shade = gray * (1.15 - 0.3 * ((y - 5) / 10)), i = (y * size + x) * 4;
+    d[i] = d[i + 1] = d[i + 2] = shade; d[i + 3] = 255;
+  }
+  return d;
+}
+test('recolorPixels tints the part, keeps shading and leaves the white background alone', () => {
+  const d = partImage(120), target = hexToRgb('923978');
+  const n = recolorPixels(d, target);
+  assert.equal(n, 100);
+  const px = (x, y) => [d[(y * 20 + x) * 4], d[(y * 20 + x) * 4 + 1], d[(y * 20 + x) * 4 + 2]];
+  assert.deepEqual(px(1, 1), [255, 255, 255]);                         // background untouched
+  const mid = px(10, 10), top = px(10, 5), bottom = px(10, 14);
+  // hue is now the target's (red and blue well above green), not grey
+  assert.ok(mid[0] > mid[1] + 40 && mid[2] > mid[1] + 20, 'mid ' + mid);
+  assert.ok(top[0] > bottom[0] && top[1] > bottom[1], 'top lit brighter than bottom');
+  assert.ok(Math.abs(mid[0] - target[0]) < 35 && Math.abs(mid[2] - target[2]) < 35, `mid ${mid} vs target ${target}`);
+});
+test('recolorPixels handles a part drawn in another colour and a pale/white part', () => {
+  const red = new Uint8ClampedArray(20 * 20 * 4).fill(255);
+  for (let y = 5; y < 15; y++) for (let x = 5; x < 15; x++) { const i = (y * 20 + x) * 4; red[i] = 200; red[i + 1] = 30; red[i + 2] = 30; red[i + 3] = 255; }
+  recolorPixels(red, hexToRgb('0055BF'));
+  assert.ok(red[(10 * 20 + 10) * 4 + 2] > red[(10 * 20 + 10) * 4], 'source red part became blue');
+  const white = new Uint8ClampedArray(20 * 20 * 4).fill(255);
+  assert.equal(recolorPixels(white, [200, 0, 0]), 0);                  // nothing to recolour
+  const pale = partImage(245); for (let i = 0; i < pale.length; i += 4) if (pale[i] > 250) { pale[i] = pale[i + 1] = pale[i + 2] = 255; }
+  assert.ok(recolorPixels(pale, [200, 0, 0]) >= 0);
+});

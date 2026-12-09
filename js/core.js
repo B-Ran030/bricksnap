@@ -365,3 +365,33 @@ export class LoudnessDetector {
     return this.run >= this.needed;
   }
 }
+
+/* ---------- Part image recolouring ---------- */
+
+// Recolours a part picture (RGBA bytes, usually on a white background) to `target` [r,g,b], keeping its shading.
+// Mutates `data`; returns how many pixels were treated as part (0 = nothing recoloured, e.g. a white part on white).
+export function recolorPixels(data, target) {
+  const total = data.length / 4;
+  const pass = (whiteCut) => {
+    let n = 0, sum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (data[i + 3] < 16 || (r > whiteCut && g > whiteCut && b > whiteCut)) continue;
+      sum += 0.299 * r + 0.587 * g + 0.114 * b; n++;
+    }
+    return { n, avg: n ? sum / n : 0 };
+  };
+  let cut = 238, st = pass(cut);
+  if (st.n < total * 0.02) { cut = 252; st = pass(cut); }   // pale part: only treat near-pure white as background
+  if (st.n < total * 0.02 || st.avg < 1) return 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    if (data[i + 3] < 16 || (r > cut && g > cut && b > cut)) continue;
+    const k = (0.299 * r + 0.587 * g + 0.114 * b) / st.avg;        // shading relative to the part's average
+    for (let c = 0; c < 3; c++) {
+      const t = target[c];
+      data[i + c] = Math.round(k <= 1 ? t * k : t + (255 - t) * Math.min(1, (k - 1) * 0.9));
+    }
+  }
+  return st.n;
+}
