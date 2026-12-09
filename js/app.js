@@ -15,7 +15,16 @@ const store = {
 /* ---------- state ---------- */
 let settings = normalizeSettings(store.get('brs.settings', {}));
 let collection = store.get('brs.collection', {});
-let palette = store.get('brs.colors', null) || BUILTIN_COLORS;
+import { REBRICKABLE_COLORS, COLORS_DATE } from './colors-data.js';
+// Full Rebrickable colour list is built in. A colors.csv placed next to index.html (e.g. a newer download) takes priority.
+let palette = REBRICKABLE_COLORS, paletteSource = `built-in Rebrickable list (${COLORS_DATE})`;
+try { localStorage.removeItem('brs.colors'); } catch {} // older versions stored a manually imported list
+// The camera estimate only guesses among common solid colours; rare ones (metallics, glitter, Modulex…) cause wrong guesses.
+const camPalette = () => palette.filter((c) => !c.isTrans && (c.parts == null || c.parts >= 2000));
+fetch('colors.csv', { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : null)).then((t) => {
+  const cols = t ? parseColorsCsv(t) : [];
+  if (cols.length >= 100) { palette = cols; paletteSource = `Rebrickable colors.csv on your site (${cols.length} colours)`; }
+}).catch(() => {});
 let stream = null, facing = 'environment', busy = false, torchOn = false, wakeLock = null;
 const detector = new StillnessDetector();
 let prevGray = null, motionTimer = null;
@@ -44,7 +53,7 @@ function beep(freq = 880, dur = 0.08) {
   } catch {}
 }
 const inkFor = (hex) => { const [r, g, b] = hexToRgb(hex); return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#10161c' : '#ffffff'; };
-const colorById = (id) => palette.find((c) => c.id === id) || BUILTIN_COLORS.find((c) => c.id === id);
+const colorById = (id) => palette.find((c) => c.id === id) || REBRICKABLE_COLORS.find((c) => c.id === id) || BUILTIN_COLORS.find((c) => c.id === id);
 const colorName = (id) => colorById(id)?.name || `Color ${id}`;
 
 /* ---------- views ---------- */
@@ -322,7 +331,7 @@ $('v-pad').innerHTML = PAD.map((k) => `<button type="button" data-k="${k}" class
 function openValidation(cands, est, rawJson, bc = { matched: [], unmatched: [] }) {
   // Brickognize's colours come first and decide the default; the camera estimate is only a fallback.
   const bk = bc.matched;
-  const cam = est ? nearestColorsLab(est.rgb, palette, bk.length ? 2 : 4) : [];
+  const cam = est ? nearestColorsLab(est.rgb, camPalette(), bk.length ? 2 : 4) : [];
   const guess = [...bk.map((c) => ({ ...c, src: 'bk' })), ...cam.filter((c) => !bk.some((b) => b.id === c.id)).map((c) => ({ ...c, src: 'cam' }))];
   const selColor = bk.length ? bk[0].id : (est && !est.weak ? (cam[0]?.id ?? null) : null);
   session = {
@@ -390,7 +399,7 @@ function renderValidation() {
   $('v-have').textContent = have ? `You already have ${have} in ${colorName(s.selColor)}` : '';
   const smp = $('v-sample');
   const camSw = s.est ? `<span class="swatch big" style="background:rgb(${s.est.rgb.join(',')})"></span>` : '';
-  const unk = s.bkUnmatched.length ? ` · Brickognize also said ${s.bkUnmatched.map((u) => esc(u.name)).join(', ')} (load colors.csv in Settings to use)` : '';
+  const unk = s.bkUnmatched.length ? ` · Brickognize also said ${s.bkUnmatched.map((u) => esc(u.name)).join(', ')} (no matching Rebrickable colour name: pick it from More colours)` : '';
   if (s.bk.length) smp.innerHTML = `Colour from Brickognize${camSw ? ` · ${camSw} camera saw` : ''}${unk}`;
   else if (s.est) smp.innerHTML = `${camSw} No Brickognize colour: camera estimate${s.est.weak ? ' (weak: pale or white brick, please pick the colour)' : ''}${unk}`;
   else smp.innerHTML = 'No colour detected: please pick the colour' + unk;
@@ -586,19 +595,14 @@ function fillSettings() {
   $('s-stopwords').value = settings.stopWords.join(', ');
   $('s-apibase').value = settings.apiBase; $('s-csvheader').value = settings.csvHeader.join(', '); $('s-haptics').checked = settings.haptics;
   $('s-soundstop').checked = settings.soundStop; $('s-bkcolor').checked = settings.brickognizeColor; document.querySelector(`input[name=s-rearm][value=${settings.rearmMode}]`).checked = true; $('s-voiceadd').checked = settings.voiceAdd; $('s-gowords').value = settings.goWords.join(', '); $('voiceadd-status').textContent = SR ? '' : 'Word recognition is not available in this browser/app, so voice add will not work here.'; updateMicStatus();
-  $('colors-info').textContent = palette === BUILTIN_COLORS ? `Using ${BUILTIN_COLORS.length} built-in common colours.` : `Using ${palette.length} imported colours.`;
+  $('colors-info').textContent = `Using ${palette.length} colours: ${paletteSource}.`;
 }
 for (const [i, o] of bind) $(i).addEventListener('input', () => { $(o).textContent = $(i).value; if (i === 's-scan') { settings.scanSizePct = Number($(i).value); applyScanSize(); } });
 $('s-minscore').addEventListener('input', () => { $('o-minscore').textContent = $('s-minscore').value; });
 $('s-autoadd').addEventListener('change', (e) => { if (e.target.checked) enableMic(); });
 $('btn-mic').addEventListener('click', () => enableMic());
 $('s-voiceadd').addEventListener('change', (e) => { if (e.target.checked) enableMic(); });
-$('s-colorsfile').addEventListener('change', async (e) => {
-  const f = e.target.files?.[0]; if (!f) return;
-  const cols = parseColorsCsv(await f.text());
-  if (cols.length < 10) { toast('That does not look like Rebrickable colors.csv', 3500); return; }
-  palette = cols; store.set('brs.colors', cols); fillSettings(); toast(`Loaded ${cols.length} colours`);
-});
+
 $('btn-settings').addEventListener('click', () => { fillSettings(); dlg.showModal(); });
 $('settings-form').addEventListener('submit', (e) => {
   if (e.submitter?.id !== 'btn-save') return;

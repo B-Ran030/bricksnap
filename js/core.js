@@ -72,8 +72,8 @@ export const BUILTIN_COLORS = [
   { id: 288, name: 'Dark Green', hex: '184632' }, { id: 308, name: 'Dark Brown', hex: '352100' },
   { id: 320, name: 'Dark Red', hex: '720E0F' },
   { id: 33, name: 'Trans-Dark Blue', hex: '0020A0', isTrans: true }, { id: 34, name: 'Trans-Green', hex: '84B68D', isTrans: true },
-  { id: 36, name: 'Trans-Red', hex: 'C91A09', isTrans: true }, { id: 37, name: 'Trans-Dark Pink', hex: 'DF6695', isTrans: true },
-  { id: 40, name: 'Trans-Black', hex: '635F52', isTrans: true }, { id: 42, name: 'Trans-Neon Green', hex: 'F8F184', isTrans: true },
+  { id: 36, name: 'Trans-Red', hex: 'C91A09', isTrans: true }, { id: 45, name: 'Trans-Dark Pink', hex: 'DF6695', isTrans: true },
+  { id: 40, name: 'Trans-Brown', hex: '635F52', isTrans: true }, { id: 42, name: 'Trans-Neon Green', hex: 'F8F184', isTrans: true },
   { id: 46, name: 'Trans-Yellow', hex: 'F5CD2F', isTrans: true }, { id: 47, name: 'Trans-Clear', hex: 'FCFCFC', isTrans: true },
   { id: 182, name: 'Trans-Orange', hex: 'F08F1C', isTrans: true },
 ];
@@ -103,7 +103,7 @@ export function parseColorsCsv(text) {
   const rows = parseCsv(text);
   if (rows.length < 2) return [];
   const head = rows[0].map((h) => h.trim().toLowerCase());
-  const iId = head.indexOf('id'), iName = head.indexOf('name'), iRgb = head.indexOf('rgb'), iTrans = head.indexOf('is_trans');
+  const iId = head.indexOf('id'), iName = head.indexOf('name'), iRgb = head.indexOf('rgb'), iTrans = head.indexOf('is_trans'), iParts = head.indexOf('num_parts');
   if (iId < 0 || iName < 0 || iRgb < 0) return [];
   const out = [];
   for (const r of rows.slice(1)) {
@@ -111,7 +111,7 @@ export function parseColorsCsv(text) {
     if (!Number.isFinite(id) || id < 0) continue;
     const hex = String(r[iRgb] || '').replace('#', '').trim();
     if (!/^[0-9a-fA-F]{6}$/.test(hex)) continue;
-    out.push({ id, name: r[iName], hex: hex.toUpperCase(), isTrans: String(r[iTrans]).toLowerCase() === 't' || String(r[iTrans]).toLowerCase() === 'true' });
+    out.push({ id, name: r[iName], hex: hex.toUpperCase(), isTrans: String(r[iTrans]).toLowerCase() === 't' || String(r[iTrans]).toLowerCase() === 'true', parts: iParts >= 0 ? Number(r[iParts]) || 0 : undefined });
   }
   return out;
 }
@@ -427,13 +427,21 @@ export function normColorName(n) {
 
 // Brickognize colour ids are not Rebrickable ids, so match by name (BrickLink and Rebrickable names mostly agree).
 // Returns { matched: [{...paletteColor, score, bname}], unmatched: [{name, score}] }
+// BrickLink names that differ from Rebrickable's for the same colour. Trans-Black matters most: Rebrickable also has a
+// newer, different colour called "Trans-Black", so a plain name match would silently pick the wrong one.
+export const BRICKLINK_TO_REBRICKABLE_NAMES = {
+  'trans-black': 'Trans-Brown',
+  'medium dark flesh': 'Medium Nougat',
+  'light flesh': 'Light Nougat',
+};
 export function mapBrickognizeColors(bcols, palette) {
   const byName = new Map(palette.map((c) => [normColorName(c.name), c]));
+  bcols = bcols.map((b) => ({ ...b, name: BRICKLINK_TO_REBRICKABLE_NAMES[b.name.trim().toLowerCase()] || b.name, bname: b.name }));
   const matched = [], unmatched = [], seen = new Set();
   for (const b of bcols) {
     const hit = byName.get(normColorName(b.name));
-    if (hit) { if (!seen.has(hit.id)) { seen.add(hit.id); matched.push({ ...hit, score: b.score, bname: b.name }); } }
-    else unmatched.push({ name: b.name, score: b.score });
+    if (hit) { if (!seen.has(hit.id)) { seen.add(hit.id); matched.push({ ...hit, score: b.score, bname: b.bname }); } }
+    else unmatched.push({ name: b.bname, score: b.score });
   }
   return { matched, unmatched };
 }
