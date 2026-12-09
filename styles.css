@@ -188,3 +188,8 @@ small { color: var(--dim); }
 
 .sample { display: block; line-height: 1.5; }
 .sample .swatch { display: inline-block; vertical-align: middle; margin: 0 4px; }
+
+.radio-group { display: grid; gap: 8px; font-size: 14px; }
+.radio-group input[type=radio] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.go-hint { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 14px; font-weight: 600; color: var(--good); }
+.go-hint.warn { color: var(--warn); }

@@ -92,6 +92,7 @@
           <div class="count-row"><span>Add Count:</span><strong id="v-count">1</strong>
             <button id="v-minus" class="sq">−</button><button id="v-plus" class="sq">+</button></div>
           <div class="pad" id="v-pad"></div>
+          <div id="v-go" class="go-hint" hidden></div>
           <div id="v-countdown" class="countdown" hidden><div id="v-countdown-bar"></div><span id="v-countdown-text"></span></div>
           <div class="v-actions">
             <button id="v-cancel" class="btn ghost sq-wide" aria-label="Discard">✕</button>
@@ -136,7 +137,11 @@
             <input type="range" id="s-motion" min="1" max="40" step="1"></label>
           <label>Ignore blank scenes below contrast <output id="o-contrast"></output>
             <input type="range" id="s-contrast" min="0" max="60" step="1"></label>
-          <small>After a snap, something must move before it arms again, so the same brick is never scanned twice.</small>
+          <div class="radio-group" role="radiogroup" aria-label="When the auto-snap timer starts">
+            <span>Start the timer…</span>
+            <label class="row"><input type="radio" name="s-rearm" value="motion"> after something moves in the square (the same brick is never scanned twice)</label>
+            <label class="row"><input type="radio" name="s-rearm" value="clear"> as soon as the validation screen closes (swap the brick before the timer runs out)</label>
+          </div>
         </fieldset>
 
         <fieldset>
@@ -151,6 +156,15 @@
           <button type="button" id="btn-mic" class="btn">Enable microphone</button>
           <small id="mic-status"></small>
           <label class="row"><input type="checkbox" id="s-soundstop"> If word recognition is unavailable, stop on any loud sound or voice</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Voice add (when auto-add is off)</legend>
+          <label class="row"><input type="checkbox" id="s-voiceadd"> Add the part when I say a go word</label>
+          <label>Go words (comma separated)
+            <input type="text" id="s-gowords" placeholder="go, pass" autocapitalize="off" autocomplete="off"></label>
+          <small id="voiceadd-status"></small>
+          <small>Only used while Auto-add is off. Tapping the Add button still works.</small>
         </fieldset>
 
         <fieldset>

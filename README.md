@@ -11,9 +11,10 @@ Point at a loose brick, tap, confirm the part and colour, and it adds to your co
 - **Tap anywhere to snap**, with a one-handed layout and a pinned keypad.
 - **Scan area size**: Settings slider (25-100%) or pinch on the camera view.
 - **Validation screen orientation**: Portrait, Landscape (either edge) or Upside-down, independent of how you physically hold the phone. Optionally rotate the camera controls too.
+- **Voice add** (when Auto-add is off): say one of your go words (default "go", "pass"; several allowed) to press Add. Needs the browser's word recognition; there is no loud-sound fallback for this, since a noise must never add a part.
 - **Settings pauses automation**: while the Settings screen is open, auto-snap is idle and any auto-add countdown freezes (it resumes with the time it had left when you close Settings).
 - **Auto-snap**: snaps when nothing moves in the scan area for X seconds (0.5-10 s, adjustable).
-  - After a snap, something must move before it arms again, so the same brick is never scanned twice.
+  - **When the timer starts** (choose one in Settings): *after something moves* (default: the same brick is never scanned twice), or *as soon as the validation screen closes* (swap the brick before the timer runs out, or it scans the same brick again).
   - Blank paper/tray is ignored (adjustable contrast threshold).
 - **Auto-add**: on the validation screen a countdown (1-10 s) adds the top match, then returns to the camera, unless you say a stop word (you choose the words; several allowed, phrases work) or touch the screen.
   - It will never auto-add a match below your minimum score (default 60%), and never when no colour could be read.
