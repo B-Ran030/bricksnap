@@ -1,8 +1,8 @@
 // Caches the app shell so BrickSnap opens offline. Scans still need a connection (Brickognize).
 // Bump VERSION whenever you change any file, so phones pick up the update.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const CACHE = 'bricksnap-' + VERSION;
-const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/core.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/core.js', 'js/colors-data.js', 'colors.csv', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
