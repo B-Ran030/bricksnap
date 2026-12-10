@@ -11,6 +11,7 @@ Point at a loose brick, tap, confirm the part and colour, and it adds to your co
 - **Tap anywhere to snap**, with a one-handed layout and a pinned keypad.
 - **Scan area size**: Settings slider (25-100%) or pinch on the camera view.
 - **Validation screen orientation**: Portrait, Landscape (either edge) or Upside-down, independent of how you physically hold the phone. Optionally rotate the camera controls too.
+  - In landscape the keypad is on the left, the colours on the right, and the part header runs along the bottom with the part picture at the far right.
 - **Voice add** (when Auto-add is off): say one of your go words (default "go", "pass"; several allowed) to press Add. Needs the browser's word recognition; there is no loud-sound fallback for this, since a noise must never add a part.
 - **Settings pauses automation**: while the Settings screen is open, auto-snap is idle and any auto-add countdown freezes (it resumes with the time it had left when you close Settings).
 - **Auto-snap**: snaps when nothing moves in the scan area for X seconds (0.5-10 s, adjustable).
@@ -24,6 +25,8 @@ Point at a loose brick, tap, confirm the part and colour, and it adds to your co
 - **Colour from Brickognize**: the app asks Brickognize for the colour too (`predict_color=true`) and preselects its top answer, showing its confidence on each colour button. Brickognize's colour names are matched to Rebrickable colour IDs by name; the full Rebrickable colour list (274 colours) is built in, and a few known BrickLink/Rebrickable naming differences are handled (e.g. BrickLink's Trans-Black is Rebrickable's Trans-Brown). Any name that still doesn't match is listed on screen. This can be turned off in Settings.
 - **Camera colour estimate (fallback)**: used only when Brickognize returns no colour. It reads the brick against the plain background, corrects the white balance and exposure using the paper, and matches in the Lab colour space. The validation screen shows a **Camera saw** swatch so you can see what colour the camera actually measured. Single colour / Multi Tap entry and a full colour list let you correct it.
 - **Collection** grouped by Category > Part > Colour with search and +/- editing.
+  - **Change a colour:** tap a colour name (✎) to move all or some of that part to another colour; it merges with any you already have.
+  - **Parts per minute:** counts only parts added while Auto-snap and Auto-add are both on. *Now* covers the last 5 minutes and drops to 0 after 2 minutes without an add; *Average* covers everything tracked, leaving out breaks longer than 2 minutes. Reset clears the stats, not your collection.
 - **Rebrickable CSV** export (`Part,Color,Quantity`) via the iPhone share sheet (choose *Save to Files*), and CSV import.
 - Works offline after first load (scanning itself needs a connection).
 

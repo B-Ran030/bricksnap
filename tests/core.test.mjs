@@ -160,7 +160,7 @@ function oldGuess(data, size) { // the previous approach: median of the centre p
 
 test('colour estimation beats the old method under lighting changes (simulated photos)', () => {
   let oldTop1 = 0, newTop1 = 0, oldTop3 = 0, newTop3 = 0, n = 0; const misses = [];
-  const palette = BUILTIN_COLORS.filter((c) => c.id !== 15); // white brick on white paper is a special case, tested below
+  const palette = BUILTIN_COLORS.filter((c) => c.id !== 15 && !c.isTrans); // white brick on white paper is a special case, tested below
   for (const col of palette) for (const [ln, light] of Object.entries(LIGHTS)) {
     const data = renderBrick(col.hex, light); n++;
     const o = oldGuess(data, 96).map((c) => c.id);
@@ -219,4 +219,91 @@ test('recolorPixels handles a part drawn in another colour and a pale/white part
   assert.equal(recolorPixels(white, [200, 0, 0]), 0);                  // nothing to recolour
   const pale = partImage(245); for (let i = 0; i < pale.length; i += 4) if (pale[i] > 250) { pale[i] = pale[i + 1] = pale[i + 2] = 255; }
   assert.ok(recolorPixels(pale, [200, 0, 0]) >= 0);
+});
+
+import { parseBrickognizeColors, mapBrickognizeColors, normColorName } from '../js/core.js';
+test('Brickognize colours: parsed from top level or first item, sorted by score', () => {
+  const top = parseBrickognizeColors({ items: [], colors: [{ id: '71', name: 'Magenta', score: 0.3 }, { id: '5', name: 'Red', score: 0.6 }] });
+  assert.deepEqual(top.map((c) => c.name), ['Red', 'Magenta']);
+  assert.equal(parseBrickognizeColors({ items: [{ colors: [{ id: '1', name: 'White', score: 0.9 }] }] })[0].name, 'White');
+  assert.deepEqual(parseBrickognizeColors({ items: [] }), []);
+  assert.deepEqual(parseBrickognizeColors(null), []);
+});
+test('Brickognize colours map to Rebrickable ids by name, incl. grey/gray and trans, unknown kept aside', () => {
+  const { matched, unmatched } = mapBrickognizeColors([
+    { name: 'Magenta', score: 0.8 }, { name: 'Trans-Dark Pink', score: 0.5 }, { name: 'Light Bluish Grey', score: 0.2 },
+    { name: 'Satin Trans-Purple', score: 0.1 },
+  ], BUILTIN_COLORS);
+  assert.deepEqual(matched.map((c) => c.id), [26, 45, 71]);
+  assert.equal(matched[0].score, 0.8);
+  assert.deepEqual(unmatched.map((c) => c.name), ['Satin Trans-Purple']);
+  assert.equal(normColorName('Light Bluish Grey'), normColorName('Light Bluish Gray'));
+});
+
+test('re-arm "clear" mode: arm() starts the timer without motion, still needs a non-blank scene', () => {
+  const d = new StillnessDetector({ stillSeconds: 1, motionThreshold: 6, minContrast: 12 });
+  d.arm();
+  assert.equal(d.update(0, 30, 0), false);
+  assert.equal(d.update(0, 30, 1100), true);       // fires with no motion at all
+  assert.equal(d.update(0, 30, 5000), false);      // and only once
+  d.arm(); d.update(0, 30, 6000);
+  d.update(20, 30, 6500);                          // moving resets the timer
+  assert.equal(d.update(0, 30, 7000), false);
+  assert.equal(d.update(0, 30, 8100), true);
+  const blank = new StillnessDetector({ stillSeconds: 1, minContrast: 12 }); blank.arm();
+  assert.equal(blank.update(0, 3, 5000), false);   // empty paper never snaps
+});
+test('settings: re-arm mode and go words are validated', () => {
+  assert.equal(normalizeSettings().rearmMode, 'motion');
+  assert.equal(normalizeSettings({ rearmMode: 'clear' }).rearmMode, 'clear');
+  assert.equal(normalizeSettings({ rearmMode: 'weird' }).rearmMode, 'motion');
+  assert.deepEqual(normalizeSettings({ goWords: [' Go ', '', 'PASS', 'next one'] }).goWords, ['go', 'pass', 'next one']);
+  assert.equal(normalizeSettings().voiceAdd, false);
+});
+
+import { REBRICKABLE_COLORS } from '../js/colors-data.js';
+test('bundled Rebrickable list: complete, valid, and BrickLink name aliases resolve to the right ids', () => {
+  assert.ok(REBRICKABLE_COLORS.length > 250);
+  assert.ok(REBRICKABLE_COLORS.every((c) => Number.isInteger(c.id) && c.id >= 0 && /^[0-9A-F]{6}$/.test(c.hex) && c.name));
+  assert.equal(new Set(REBRICKABLE_COLORS.map((c) => c.id)).size, REBRICKABLE_COLORS.length);
+  const ids = (names) => mapBrickognizeColors(names.map((name) => ({ name, score: 0.5 })), REBRICKABLE_COLORS).matched.map((c) => c.id);
+  assert.deepEqual(ids(['Trans-Black']), [40]);                 // BrickLink Trans-Black = Rebrickable 40 Trans-Brown, not 1095
+  assert.deepEqual(ids(['Magenta', 'Trans-Dark Pink', 'Light Bluish Grey']), [26, 45, 71]);
+  assert.equal(ids(['Medium Dark Flesh'])[0], REBRICKABLE_COLORS.find((c) => c.name === 'Medium Nougat').id);
+  for (const c of BUILTIN_COLORS) {                              // the short fallback list agrees with Rebrickable
+    const r = REBRICKABLE_COLORS.find((x) => x.id === c.id);
+    assert.ok(r && r.name === c.name && r.hex === c.hex, `built-in ${c.id} ${c.name}`);
+  }
+});
+
+import { velocityStats, changeItemColor } from '../js/core.js';
+test('velocity: steady pace, breaks excluded, current goes to 0 when idle', () => {
+  const ev = []; let t = 0;
+  for (let i = 0; i < 11; i++) { ev.push({ t, n: 1 }); t += 6000; }   // 1 part every 6 s for a minute = 10/min
+  let v = velocityStats(ev, ev[10].t + 1000);
+  assert.ok(Math.abs(v.average - 10) < 0.01, v.average);
+  assert.ok(Math.abs(v.current - 10) < 0.01, v.current);
+  assert.equal(v.total, 11);
+  // 30-minute break, then 2 parts at a time every 10 s (12/min)
+  t = ev[10].t + 30 * 60000;
+  for (let i = 0; i < 7; i++) { ev.push({ t, n: 2 }); t += 10000; }
+  v = velocityStats(ev, ev[ev.length - 1].t + 1000);
+  assert.ok(Math.abs(v.current - 12) < 0.01, 'current ' + v.current);
+  assert.ok(v.average > 10 && v.average < 12, 'average ignores the break: ' + v.average);
+  assert.ok(Math.abs(v.activeMin - 2) < 0.01, 'active ' + v.activeMin);
+  v = velocityStats(ev, ev[ev.length - 1].t + 3 * 60000);
+  assert.equal(v.current, 0); assert.equal(v.idle, true);
+  const empty = velocityStats([], 0); assert.equal(empty.average, null); assert.equal(empty.total, 0);
+  assert.equal(velocityStats([{ t: 5, n: 3 }], 10).average, null);    // one add: no rate yet
+});
+test('changeItemColor moves all or some, merges, keeps details', () => {
+  const c = { '3023|4': { part: '3023', colorId: 4, qty: 5, name: 'Plate 1 x 2', category: 'Plates' }, '3023|15': { part: '3023', colorId: 15, qty: 2 } };
+  let n = changeItemColor(c, '3023|4', 15);
+  assert.equal(n['3023|4'], undefined); assert.equal(n['3023|15'].qty, 7); assert.equal(n['3023|15'].name, 'Plate 1 x 2');
+  assert.equal(c['3023|4'].qty, 5, 'original untouched');
+  n = changeItemColor(c, '3023|4', 26, 2);
+  assert.equal(n['3023|4'].qty, 3); assert.equal(n['3023|26'].qty, 2); assert.equal(n['3023|26'].category, 'Plates');
+  assert.equal(changeItemColor(c, '3023|4', 4), c);
+  assert.equal(changeItemColor(c, 'nope', 1), c);
+  assert.equal(changeItemColor(c, '3023|4', 26, 99)['3023|26'].qty, 5);  // capped at what you have
 });

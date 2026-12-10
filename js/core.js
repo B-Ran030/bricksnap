@@ -445,3 +445,50 @@ export function mapBrickognizeColors(bcols, palette) {
   }
   return { matched, unmatched };
 }
+
+/* ---------- Parts-per-minute tracker ---------- */
+
+// events: [{ t: ms timestamp, n: parts added }] recorded only while auto-snap and auto-add are both on.
+// Breaks longer than idleMs are not counted as working time, so a coffee break doesn't drag the average down.
+// Rate = parts added after the first add of each working stretch, divided by the time between adds.
+function rateOf(evs, idleMs) {
+  let parts = 0, ms = 0;
+  for (let i = 1; i < evs.length; i++) {
+    const gap = evs[i].t - evs[i - 1].t;
+    if (gap > idleMs) continue;              // new working stretch: its first add only marks the start
+    parts += evs[i].n; ms += gap;
+  }
+  return ms > 0 ? (parts / ms) * 60000 : null;
+}
+export function velocityStats(events, now, { idleMs = 120000, windowMs = 300000 } = {}) {
+  const evs = [...(events || [])].filter((e) => Number.isFinite(e?.t) && e.n > 0).sort((a, b) => a.t - b.t);
+  const total = evs.reduce((a, e) => a + e.n, 0);
+  let activeMs = 0;
+  for (let i = 1; i < evs.length; i++) { const g = evs[i].t - evs[i - 1].t; if (g <= idleMs) activeMs += g; }
+  const last = evs[evs.length - 1];
+  const idle = !last || now - last.t > idleMs;
+  const recent = evs.filter((e) => e.t >= now - windowMs);
+  return {
+    current: idle ? 0 : rateOf(recent, idleMs),   // last 5 minutes; 0 once you've stopped for 2+ minutes
+    average: rateOf(evs, idleMs),                // all tracked work
+    total, activeMin: activeMs / 60000, idle, events: evs.length,
+  };
+}
+
+/* ---------- Change a collection entry's colour ---------- */
+
+// Moves `qty` (default all) of part|fromColor to toColorId, merging with an existing entry. Returns a new collection.
+export function changeItemColor(collection, key, toColorId, qty) {
+  const it = collection[key];
+  if (!it || !Number.isInteger(toColorId) || toColorId === it.colorId) return collection;
+  const n = Math.max(1, Math.min(it.qty, Number.isInteger(qty) ? qty : it.qty));
+  const next = { ...collection };
+  const rest = it.qty - n;
+  if (rest > 0) next[key] = { ...it, qty: rest }; else delete next[key];
+  const toKey = collectionKey(it.part, toColorId);
+  const dest = next[toKey] ? { ...next[toKey] } : { part: it.part, colorId: toColorId, qty: 0 };
+  dest.qty += n;
+  for (const f of ['name', 'category', 'img']) if (!dest[f] && it[f]) dest[f] = it[f];
+  next[toKey] = dest;
+  return next;
+}

@@ -3,7 +3,7 @@ import {
   collectionToCsv, csvToItems, addToCollection, mergeItems, collectionKey,
   parseBrickognize, StillnessDetector, heardStopWord, cropRect, frameDiff, stdev,
   estimateBrickColor, nearestColorsLab, LoudnessDetector, recolorPixels,
-  parseBrickognizeColors, mapBrickognizeColors,
+  parseBrickognizeColors, mapBrickognizeColors, velocityStats, changeItemColor,
 } from './core.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,6 +33,14 @@ let session = null; // current validation session
 const saveSettings = () => store.set('brs.settings', settings);
 // Fresh auto-snap state. In 'clear' mode the stillness timer starts right away; in 'motion' mode it waits for movement.
 function resetDetector() { detector.reset(); prevGray = null; if (settings.rearmMode === 'clear') detector.arm(); }
+/* parts-per-minute: adds made while auto-snap AND auto-add are both on */
+let velocity = store.get('brs.velocity', []);
+function trackVelocity(n) {
+  if (!(settings.autoSnap && settings.autoAdd) || n < 1) return;
+  velocity.push({ t: Date.now(), n });
+  if (velocity.length > 5000) velocity = velocity.slice(-5000);
+  store.set('brs.velocity', velocity);
+}
 const saveCollection = () => { if (!store.set('brs.collection', collection)) toast('Storage is full or blocked: export your CSV now.'); };
 
 /* ---------- small helpers ---------- */
@@ -464,7 +472,7 @@ function commitValidation(auto) {
     addToCollection(collection, { part: c.part, colorId, qty, name: c.name, category: c.category, img: c.img }); total += qty;
   }
   if (!total) return;
-  saveCollection();
+  saveCollection(); trackVelocity(total);
   closeValidation(`Added ${total} × #${c.part}${auto ? ' (auto)' : ''}`);
   beep(auto ? 990 : 780, 0.09);
 }
@@ -532,7 +540,18 @@ function pauseCountdown(msg) {
 }
 
 /* ---------- collection ---------- */
+function renderVelocity() {
+  const v = velocityStats(velocity, Date.now());
+  const f = (x) => (x == null ? '–' : x >= 10 ? Math.round(x) : x.toFixed(1));
+  const on = settings.autoSnap && settings.autoAdd;
+  $('velocity').innerHTML = `<div class="vel-head"><span>Parts per minute <small>(auto-snap + auto-add)</small></span>${v.events ? '<button id="vel-reset" class="linkbtn">Reset</button>' : ''}</div>
+    <div class="vel-grid"><div>Now<b>${v.idle ? '0' : f(v.current)}</b><small>${v.idle ? (v.events ? 'idle' : 'no data') : 'last 5 min'}</small></div>
+    <div>Average<b>${f(v.average)}</b><small>breaks over 2 min excluded</small></div>
+    <div>Tracked<b>${v.total}</b><small>${v.activeMin < 1 ? Math.round(v.activeMin * 60) + ' s' : v.activeMin.toFixed(1) + ' min'} active</small></div></div>
+    ${on ? '' : '<small class="vel-note">Tracking starts when Auto-snap and Auto-add are both on.</small>'}`;
+}
 function renderCollection() {
+  renderVelocity();
   const q = $('search').value.trim().toLowerCase();
   const items = Object.values(collection).filter((i) => i.qty > 0);
   const parts = new Set(items.map((i) => i.part)), cats = new Set(items.map((i) => i.category || 'Uncategorised')), cols = new Set(items.map((i) => i.colorId));
@@ -545,18 +564,57 @@ function renderCollection() {
   $('collection-list').innerHTML = cn.map((cat) => `<div class="cat"><h3>${esc(cat)}</h3>` + Object.entries(byCat[cat]).map(([part, rows]) => {
     const f = rows[0];
     return `<div class="part"><div class="part-top">${f.img ? `<img src="${esc(f.img)}" alt="" loading="lazy">` : ''}<div><div class="nm">${esc(f.name || 'Part ' + part)}</div><div class="pn">#${esc(part)}</div></div></div><div class="rows">` +
-      rows.sort((a, b) => a.colorId - b.colorId).map((r) => { const col = colorById(r.colorId); return `<div class="crow"><span class="swatch" style="background:${col ? '#' + col.hex : '#555'}"></span><span class="cn">${esc(colorName(r.colorId))}</span><button data-act="dec" data-k="${esc(collectionKey(r.part, r.colorId))}">−</button><span class="q">${r.qty}</span><button data-act="inc" data-k="${esc(collectionKey(r.part, r.colorId))}">+</button><button data-act="del" data-k="${esc(collectionKey(r.part, r.colorId))}">🗑</button></div>`; }).join('') + '</div></div>';
+      rows.sort((a, b) => a.colorId - b.colorId).map((r) => { const col = colorById(r.colorId); return `<div class="crow"><span class="swatch" style="background:${col ? '#' + col.hex : '#555'}"></span><button class="cn cbtn" data-act="color" data-k="${esc(collectionKey(r.part, r.colorId))}" aria-label="Change colour">${esc(colorName(r.colorId))} <span aria-hidden="true">✎</span></button><button data-act="dec" data-k="${esc(collectionKey(r.part, r.colorId))}">−</button><span class="q">${r.qty}</span><button data-act="inc" data-k="${esc(collectionKey(r.part, r.colorId))}">+</button><button data-act="del" data-k="${esc(collectionKey(r.part, r.colorId))}">🗑</button></div>`; }).join('') + '</div></div>';
   }).join('') + '</div>').join('');
 }
 $('search').addEventListener('input', renderCollection);
 $('collection-list').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b) return; const k = b.dataset.k, it = collection[k]; if (!it) return;
+  if (b.dataset.act === 'color') { openColorChange(k); return; }
   if (b.dataset.act === 'inc') it.qty++;
   else if (b.dataset.act === 'dec') it.qty = Math.max(0, it.qty - 1);
   else if (b.dataset.act === 'del') { if (!confirm(`Delete ${colorName(it.colorId)} #${it.part}?`)) return; }
   if (b.dataset.act === 'del' || it.qty === 0) delete collection[k];
   saveCollection(); renderCollection();
 });
+
+/* change a collection entry's colour */
+let ccKey = null, ccPick = null;
+function openColorChange(key) {
+  const it = collection[key]; if (!it) return;
+  ccKey = key; ccPick = null;
+  $('cc-title').textContent = `${it.name || 'Part ' + it.part} (#${it.part})`;
+  $('cc-from').innerHTML = `<span class="swatch" style="background:#${colorById(it.colorId)?.hex || '555'}"></span> ${esc(colorName(it.colorId))} · you have ${it.qty}`;
+  $('cc-qty').value = it.qty; $('cc-qty').max = it.qty; $('cc-search').value = '';
+  renderCcList(); $('cc-dialog').showModal();
+}
+function renderCcList() {
+  const it = collection[ccKey]; if (!it) return;
+  const q = $('cc-search').value.trim().toLowerCase();
+  const cols = palette.filter((c) => c.id !== it.colorId && (!q || c.name.toLowerCase().includes(q)))
+    .sort((a, b) => (b.parts || 0) - (a.parts || 0)).slice(0, q ? 300 : 60);
+  $('cc-list').innerHTML = cols.map((c) => `<button type="button" class="cc-opt ${c.id === ccPick ? 'sel' : ''}" data-c="${c.id}"><span class="swatch" style="background:#${c.hex}"></span>${esc(c.name)}${collection[collectionKey(it.part, c.id)] ? ` <small>(have ${collection[collectionKey(it.part, c.id)].qty})</small>` : ''}</button>`).join('')
+    + (q ? '' : '<small class="cc-more">Most common colours shown. Type to search all.</small>');
+  const n = Math.max(1, Math.min(it.qty, Number($('cc-qty').value) || it.qty));
+  $('cc-ok').disabled = ccPick == null;
+  $('cc-ok').textContent = ccPick == null ? 'Pick a colour' : `Move ${n} to ${colorName(ccPick)}`;
+}
+$('cc-search').addEventListener('input', renderCcList);
+$('cc-qty').addEventListener('input', renderCcList);
+$('cc-list').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (!b) return; ccPick = Number(b.dataset.c); renderCcList(); });
+$('cc-ok').addEventListener('click', () => {
+  const it = collection[ccKey]; if (!it || ccPick == null) return;
+  const n = Math.max(1, Math.min(it.qty, Math.floor(Number($('cc-qty').value)) || it.qty));
+  const from = colorName(it.colorId);
+  collection = changeItemColor(collection, ccKey, ccPick, n); saveCollection();
+  $('cc-dialog').close(); renderCollection(); toast(`Moved ${n} from ${from} to ${colorName(ccPick)}`);
+});
+$('cc-cancel').addEventListener('click', () => $('cc-dialog').close());
+$('velocity').addEventListener('click', (e) => {
+  if (e.target.id !== 'vel-reset') return;
+  if (confirm('Reset the parts-per-minute stats? Your collection is not affected.')) { velocity = []; store.set('brs.velocity', velocity); renderVelocity(); }
+});
+setInterval(() => { if ($('view-collection').classList.contains('active')) renderVelocity(); }, 5000);
 
 /* export / import (Rebrickable parts-list CSV) */
 $('btn-export').addEventListener('click', async () => {

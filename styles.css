@@ -193,3 +193,43 @@ small { color: var(--dim); }
 .radio-group input[type=radio] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
 .go-hint { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 14px; font-weight: 600; color: var(--good); }
 .go-hint.warn { color: var(--warn); }
+
+/* Landscape validation layout: keypad on the left, colours on the right, header at the bottom and mirrored
+   (part picture on the far right). Applies whenever the validation frame is wider than tall, including the rotated modes. */
+@container (min-aspect-ratio: 11/10) {
+  .v-body { order: 1; }
+  .v-head { order: 2; flex-direction: row-reverse; border-bottom: 0; border-top: 1px solid var(--line); text-align: right; }
+  .raw { order: 3; }
+  .v-tags { flex-direction: row-reverse; }
+  .tag.good { margin-left: 0; margin-right: auto; }
+  .v-right { grid-column: 1; grid-row: 1; }
+  .v-left { grid-column: 2; grid-row: 1; }
+}
+
+/* parts-per-minute card */
+.velocity { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: -4px 0 14px; }
+.vel-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 14px; }
+.vel-head small { color: var(--dim); font-weight: 500; }
+.vel-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; text-align: center; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+.vel-grid b { display: block; font-size: 24px; color: var(--accent); letter-spacing: 0; text-transform: none; }
+.vel-grid small { display: block; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.vel-note { display: block; margin-top: 6px; }
+.linkbtn { background: none; border: 0; color: var(--accent); font-weight: 700; padding: 4px; }
+/* colour change */
+.crow .cbtn { background: none; border: 0; width: auto; height: auto; text-align: left; padding: 6px 0; color: var(--text); font: inherit; }
+.crow .cbtn span { color: var(--dim); font-size: 13px; }
+.cc-dialog { width: min(480px, 94vw); }
+.cc-wrap { display: flex; flex-direction: column; gap: 10px; padding: 16px; max-height: 88dvh; }
+.cc-wrap h2 { margin: 0; font-size: 18px; }
+.cc-title { font-weight: 700; }
+.cc-from { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 14px; }
+.cc-qty { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+.cc-qty input { width: 90px; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
+.cc-wrap .search { margin: 0; font-size: 16px; }
+.cc-list { overflow-y: auto; min-height: 120px; display: grid; gap: 4px; }
+.cc-opt { display: flex; align-items: center; gap: 10px; text-align: left; background: var(--panel2); border: 2px solid transparent; border-radius: 10px; padding: 8px 10px; min-height: 44px; }
+.cc-opt.sel { border-color: var(--warn); }
+.cc-opt small { color: var(--dim); margin-left: auto; }
+.cc-more { text-align: center; padding: 6px; }
+.cc-actions { display: flex; gap: 8px; }
+.cc-actions .primary { flex: 1; }

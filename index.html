@@ -55,6 +55,7 @@
         </div>
       </div>
       <div class="totals" id="totals"></div>
+      <div class="velocity" id="velocity"></div>
       <input id="search" class="search" type="search" placeholder="Search by name, part number or colour…">
       <div id="collection-list" class="coll-list"></div>
     </section>
@@ -187,6 +188,18 @@
       </div>
       <footer><button id="btn-save" value="save" class="btn primary">Save settings</button></footer>
     </form>
+  </dialog>
+
+  <dialog id="cc-dialog" class="cc-dialog">
+    <div class="cc-wrap">
+      <h2>Change colour</h2>
+      <div id="cc-title" class="cc-title"></div>
+      <div id="cc-from" class="cc-from"></div>
+      <label class="cc-qty">How many to move <input type="number" id="cc-qty" min="1" inputmode="numeric"></label>
+      <input type="search" id="cc-search" class="search" placeholder="Search colours…" autocapitalize="off" autocomplete="off">
+      <div id="cc-list" class="cc-list"></div>
+      <div class="cc-actions"><button type="button" id="cc-cancel" class="btn ghost">Cancel</button><button type="button" id="cc-ok" class="btn primary">Pick a colour</button></div>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" hidden></div>
