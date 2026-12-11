@@ -446,33 +446,38 @@ export function mapBrickognizeColors(bcols, palette) {
   return { matched, unmatched };
 }
 
-/* ---------- Parts-per-minute tracker ---------- */
+/* ---------- Sorting timer (intervals) ---------- */
 
-// events: [{ t: ms timestamp, n: parts added }] recorded only while auto-snap and auto-add are both on.
-// Breaks longer than idleMs are not counted as working time, so a coffee break doesn't drag the average down.
-// Rate = parts added after the first add of each working stretch, divided by the time between adds.
-function rateOf(evs, idleMs) {
-  let parts = 0, ms = 0;
-  for (let i = 1; i < evs.length; i++) {
-    const gap = evs[i].t - evs[i - 1].t;
-    if (gap > idleMs) continue;              // new working stretch: its first add only marks the start
-    parts += evs[i].n; ms += gap;
-  }
-  return ms > 0 ? (parts / ms) * 60000 : null;
+// An interval is one start-to-stop run of the timer: { id, start, end, parts }. Times are ms timestamps.
+export const MIN_KEEP_MS = 5000; // a start/stop under 5 s with no parts is treated as an accidental tap
+
+export function stopInterval(running, now) {
+  if (!running) return null;
+  const end = Math.max(now, running.start);
+  if (end - running.start < MIN_KEEP_MS && !running.parts) return null;
+  return { id: running.id ?? String(running.start), start: running.start, end, parts: running.parts || 0 };
 }
-export function velocityStats(events, now, { idleMs = 120000, windowMs = 300000 } = {}) {
-  const evs = [...(events || [])].filter((e) => Number.isFinite(e?.t) && e.n > 0).sort((a, b) => a.t - b.t);
-  const total = evs.reduce((a, e) => a + e.n, 0);
-  let activeMs = 0;
-  for (let i = 1; i < evs.length; i++) { const g = evs[i].t - evs[i - 1].t; if (g <= idleMs) activeMs += g; }
-  const last = evs[evs.length - 1];
-  const idle = !last || now - last.t > idleMs;
-  const recent = evs.filter((e) => e.t >= now - windowMs);
+
+export const perMinute = (parts, ms) => (ms > 0 ? (parts / ms) * 60000 : null);
+
+// Global rate = all parts / all timed minutes, across every saved interval (not an average of rates,
+// so a long session counts for more than a short one).
+export function intervalStats(intervals, running, now) {
+  const list = [...(intervals || [])].filter((i) => i && i.end > i.start).sort((a, b) => b.start - a.start);
+  let parts = 0, ms = 0;
+  for (const i of list) { parts += i.parts; ms += i.end - i.start; }
+  const last = list[0] || null;
   return {
-    current: idle ? 0 : rateOf(recent, idleMs),   // last 5 minutes; 0 once you've stopped for 2+ minutes
-    average: rateOf(evs, idleMs),                // all tracked work
-    total, activeMin: activeMs / 60000, idle, events: evs.length,
+    list, count: list.length,
+    global: { parts, ms, rate: perMinute(parts, ms) },
+    last: last && { ...last, ms: last.end - last.start, rate: perMinute(last.parts, last.end - last.start) },
+    running: running && { ...running, ms: Math.max(0, now - running.start), rate: perMinute(running.parts || 0, Math.max(0, now - running.start)) },
   };
+}
+
+export function formatDuration(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
 }
 
 /* ---------- Change a collection entry's colour ---------- */

@@ -3,7 +3,8 @@ import {
   collectionToCsv, csvToItems, addToCollection, mergeItems, collectionKey,
   parseBrickognize, StillnessDetector, heardStopWord, cropRect, frameDiff, stdev,
   estimateBrickColor, nearestColorsLab, LoudnessDetector, recolorPixels,
-  parseBrickognizeColors, mapBrickognizeColors, velocityStats, changeItemColor,
+  parseBrickognizeColors, mapBrickognizeColors, changeItemColor,
+  stopInterval, intervalStats, formatDuration,
 } from './core.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,14 +34,31 @@ let session = null; // current validation session
 const saveSettings = () => store.set('brs.settings', settings);
 // Fresh auto-snap state. In 'clear' mode the stillness timer starts right away; in 'motion' mode it waits for movement.
 function resetDetector() { detector.reset(); prevGray = null; if (settings.rearmMode === 'clear') detector.arm(); }
-/* parts-per-minute: adds made while auto-snap AND auto-add are both on */
-let velocity = store.get('brs.velocity', []);
-function trackVelocity(n) {
-  if (!(settings.autoSnap && settings.autoAdd) || n < 1) return;
-  velocity.push({ t: Date.now(), n });
-  if (velocity.length > 5000) velocity = velocity.slice(-5000);
-  store.set('brs.velocity', velocity);
+/* sorting timer: start/stop from the camera or validation screen; counts time and every part added while running */
+let intervals = store.get('brs.intervals', []);
+let timer = store.get('brs.timer', null); // { id, start, parts } while running (survives a reload)
+try { localStorage.removeItem('brs.velocity'); } catch {} // older automatic tracker
+function toggleTimer() {
+  if (timer) {
+    const iv = stopInterval(timer, Date.now());
+    timer = null; store.set('brs.timer', null);
+    if (iv) { intervals.push(iv); store.set('brs.intervals', intervals); toast(`Timer stopped: ${iv.parts} parts in ${formatDuration(iv.end - iv.start)}`); }
+    else toast('Timer stopped (too short to keep)');
+  } else {
+    timer = { id: String(Date.now()), start: Date.now(), parts: 0 }; store.set('brs.timer', timer); toast('Timer started');
+  }
+  renderTimer(); if ($('view-collection').classList.contains('active')) renderStats();
 }
+function timerAdd(n) { if (timer && n > 0) { timer.parts += n; store.set('brs.timer', timer); renderTimer(); } }
+function renderTimer() {
+  const label = timer ? `■ ${formatDuration(Date.now() - timer.start)} · ${timer.parts}` : '▶ Timer';
+  for (const id of ['q-timer', 'v-timer']) {
+    const b = $(id); if (!b) continue;
+    b.textContent = label; b.classList.toggle('running', !!timer);
+    b.setAttribute('aria-label', timer ? `Stop timer (${timer.parts} parts so far)` : 'Start timer');
+  }
+}
+setInterval(renderTimer, 1000);
 const saveCollection = () => { if (!store.set('brs.collection', collection)) toast('Storage is full or blocked: export your CSV now.'); };
 
 /* ---------- small helpers ---------- */
@@ -435,7 +453,7 @@ function renderValidation() {
 }
 const esc = (t) => String(t).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
-$('validate').addEventListener('pointerdown', (e) => { if (session && !e.target.closest('#v-cancel')) pauseCountdown('Auto-add paused (you touched the screen)'); });
+$('validate').addEventListener('pointerdown', (e) => { if (session && !e.target.closest('#v-cancel, #v-timer')) pauseCountdown('Auto-add paused (you touched the screen)'); });
 $('v-alts').addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; session.idx = +b.dataset.i; renderValidation(); });
 $('v-colors').addEventListener('click', (e) => {
   const b = e.target.closest('[data-c]'); if (!b) return; const id = +b.dataset.c;
@@ -472,7 +490,7 @@ function commitValidation(auto) {
     addToCollection(collection, { part: c.part, colorId, qty, name: c.name, category: c.category, img: c.img }); total += qty;
   }
   if (!total) return;
-  saveCollection(); trackVelocity(total);
+  saveCollection(); timerAdd(total);
   closeValidation(`Added ${total} × #${c.part}${auto ? ' (auto)' : ''}`);
   beep(auto ? 990 : 780, 0.09);
 }
@@ -540,18 +558,28 @@ function pauseCountdown(msg) {
 }
 
 /* ---------- collection ---------- */
-function renderVelocity() {
-  const v = velocityStats(velocity, Date.now());
+function renderStats() {
+  const st = intervalStats(intervals, timer, Date.now());
   const f = (x) => (x == null ? '–' : x >= 10 ? Math.round(x) : x.toFixed(1));
-  const on = settings.autoSnap && settings.autoAdd;
-  $('velocity').innerHTML = `<div class="vel-head"><span>Parts per minute <small>(auto-snap + auto-add)</small></span>${v.events ? '<button id="vel-reset" class="linkbtn">Reset</button>' : ''}</div>
-    <div class="vel-grid"><div>Now<b>${v.idle ? '0' : f(v.current)}</b><small>${v.idle ? (v.events ? 'idle' : 'no data') : 'last 5 min'}</small></div>
-    <div>Average<b>${f(v.average)}</b><small>breaks over 2 min excluded</small></div>
-    <div>Tracked<b>${v.total}</b><small>${v.activeMin < 1 ? Math.round(v.activeMin * 60) + ' s' : v.activeMin.toFixed(1) + ' min'} active</small></div></div>
-    ${on ? '' : '<small class="vel-note">Tracking starts when Auto-snap and Auto-add are both on.</small>'}`;
+  const last = st.last;
+  $('velocity').innerHTML = `<div class="vel-head"><span>Sorting timer</span><button id="stats-toggle" class="linkbtn">${timer ? 'Stop' : 'Start'}</button></div>
+    ${timer ? `<div class="vel-run">Running: ${formatDuration(st.running.ms)} · ${timer.parts} parts · ${f(st.running.rate)}/min</div>` : ''}
+    <div class="vel-grid">
+      <button id="last-interval" class="vel-cell" ${last ? '' : 'disabled'} aria-label="Show all intervals">Last interval<b>${last ? f(last.rate) : '–'}</b><small>${last ? `${last.parts} parts · ${formatDuration(last.ms)}` : 'none yet'}${last ? ' ›' : ''}</small></button>
+      <div class="vel-cell">All intervals<b>${f(st.global.rate)}</b><small>${st.global.parts} parts · ${formatDuration(st.global.ms)} · ${st.count} run${st.count === 1 ? '' : 's'}</small></div>
+    </div><small class="vel-note">Parts per minute. Start and stop the timer from the camera or validation screen.</small>`;
+}
+function renderIntervals() {
+  const st = intervalStats(intervals, null, Date.now());
+  const f = (x) => (x == null ? '–' : x >= 10 ? Math.round(x) : x.toFixed(1));
+  $('iv-summary').textContent = st.count ? `${st.count} intervals · ${st.global.parts} parts · ${formatDuration(st.global.ms)} · ${f(st.global.rate)}/min overall` : 'No intervals saved.';
+  $('iv-list').innerHTML = st.list.map((i) => {
+    const d = new Date(i.start);
+    return `<div class="iv-row"><div class="iv-main"><b>${f(i.rate ?? (i.parts / (i.end - i.start)) * 60000)}/min</b><span>${i.parts} parts · ${formatDuration(i.end - i.start)}</span><small>${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small></div><button class="iv-del" data-id="${esc(i.id)}" aria-label="Delete this interval">🗑</button></div>`;
+  }).join('');
 }
 function renderCollection() {
-  renderVelocity();
+  renderStats();
   const q = $('search').value.trim().toLowerCase();
   const items = Object.values(collection).filter((i) => i.qty > 0);
   const parts = new Set(items.map((i) => i.part)), cats = new Set(items.map((i) => i.category || 'Uncategorised')), cols = new Set(items.map((i) => i.colorId));
@@ -611,10 +639,20 @@ $('cc-ok').addEventListener('click', () => {
 });
 $('cc-cancel').addEventListener('click', () => $('cc-dialog').close());
 $('velocity').addEventListener('click', (e) => {
-  if (e.target.id !== 'vel-reset') return;
-  if (confirm('Reset the parts-per-minute stats? Your collection is not affected.')) { velocity = []; store.set('brs.velocity', velocity); renderVelocity(); }
+  if (e.target.closest('#stats-toggle')) { toggleTimer(); return; }
+  if (e.target.closest('#last-interval') && intervals.length) { renderIntervals(); $('iv-dialog').showModal(); }
 });
-setInterval(() => { if ($('view-collection').classList.contains('active')) renderVelocity(); }, 5000);
+$('iv-list').addEventListener('click', (e) => {
+  const b = e.target.closest('.iv-del'); if (!b) return;
+  const iv = intervals.find((i) => String(i.id) === b.dataset.id); if (!iv) return;
+  if (!confirm(`Delete this interval (${iv.parts} parts in ${formatDuration(iv.end - iv.start)})? Your collection is not affected.`)) return;
+  intervals = intervals.filter((i) => i !== iv); store.set('brs.intervals', intervals);
+  renderIntervals(); renderStats(); if (!intervals.length) $('iv-dialog').close();
+});
+$('iv-close').addEventListener('click', () => $('iv-dialog').close());
+$('q-timer').addEventListener('click', (e) => { e.stopPropagation(); toggleTimer(); });
+$('v-timer').addEventListener('click', () => toggleTimer());
+setInterval(() => { if (timer && $('view-collection').classList.contains('active')) renderStats(); }, 1000);
 
 /* export / import (Rebrickable parts-list CSV) */
 $('btn-export').addEventListener('click', async () => {
@@ -686,5 +724,5 @@ $('q-autosnap').addEventListener('change', (e) => { settings.autoSnap = e.target
 $('q-autoadd').addEventListener('change', (e) => { settings.autoAdd = e.target.checked; saveSettings(); if (e.target.checked) enableMic(); });
 
 /* ---------- boot ---------- */
-syncQuick(); applyScanSize(); applyRotations(); renderCollection();
+syncQuick(); applyScanSize(); applyRotations(); renderCollection(); renderTimer();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

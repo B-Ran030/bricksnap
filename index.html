@@ -39,6 +39,7 @@
         <div class="quick">
           <label class="chip"><input type="checkbox" id="q-autosnap"> Auto-snap</label>
           <label class="chip"><input type="checkbox" id="q-autoadd"> Auto-add</label>
+          <button type="button" id="q-timer" class="chip timer-btn">▶ Timer</button>
         </div>
         <div id="snap-label" class="snap-label">TAP SCREEN TO SNAP &amp; IDENTIFY</div>
       </div>
@@ -76,7 +77,7 @@
           <h1 id="v-name"></h1>
           <div id="v-have" class="v-have"></div>
         </div>
-        <button id="v-raw-btn" class="icon-btn small" aria-label="Show raw response">{ }</button>
+        <div class="v-headbtns"><button id="v-timer" type="button" class="timer-btn">▶ Timer</button><button id="v-raw-btn" class="icon-btn small" aria-label="Show raw response">{ }</button></div>
       </div>
       <div class="v-body">
         <div class="v-left">
@@ -199,6 +200,15 @@
       <input type="search" id="cc-search" class="search" placeholder="Search colours…" autocapitalize="off" autocomplete="off">
       <div id="cc-list" class="cc-list"></div>
       <div class="cc-actions"><button type="button" id="cc-cancel" class="btn ghost">Cancel</button><button type="button" id="cc-ok" class="btn primary">Pick a colour</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="iv-dialog" class="cc-dialog">
+    <div class="cc-wrap">
+      <h2>Timer intervals</h2>
+      <small id="iv-summary"></small>
+      <div id="iv-list" class="iv-list"></div>
+      <div class="cc-actions"><button type="button" id="iv-close" class="btn primary">Done</button></div>
     </div>
   </dialog>
 

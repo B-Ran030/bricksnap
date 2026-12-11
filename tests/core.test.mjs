@@ -276,25 +276,24 @@ test('bundled Rebrickable list: complete, valid, and BrickLink name aliases reso
   }
 });
 
-import { velocityStats, changeItemColor } from '../js/core.js';
-test('velocity: steady pace, breaks excluded, current goes to 0 when idle', () => {
-  const ev = []; let t = 0;
-  for (let i = 0; i < 11; i++) { ev.push({ t, n: 1 }); t += 6000; }   // 1 part every 6 s for a minute = 10/min
-  let v = velocityStats(ev, ev[10].t + 1000);
-  assert.ok(Math.abs(v.average - 10) < 0.01, v.average);
-  assert.ok(Math.abs(v.current - 10) < 0.01, v.current);
-  assert.equal(v.total, 11);
-  // 30-minute break, then 2 parts at a time every 10 s (12/min)
-  t = ev[10].t + 30 * 60000;
-  for (let i = 0; i < 7; i++) { ev.push({ t, n: 2 }); t += 10000; }
-  v = velocityStats(ev, ev[ev.length - 1].t + 1000);
-  assert.ok(Math.abs(v.current - 12) < 0.01, 'current ' + v.current);
-  assert.ok(v.average > 10 && v.average < 12, 'average ignores the break: ' + v.average);
-  assert.ok(Math.abs(v.activeMin - 2) < 0.01, 'active ' + v.activeMin);
-  v = velocityStats(ev, ev[ev.length - 1].t + 3 * 60000);
-  assert.equal(v.current, 0); assert.equal(v.idle, true);
-  const empty = velocityStats([], 0); assert.equal(empty.average, null); assert.equal(empty.total, 0);
-  assert.equal(velocityStats([{ t: 5, n: 3 }], 10).average, null);    // one add: no rate yet
+import { changeItemColor, stopInterval, intervalStats, formatDuration, perMinute } from '../js/core.js';
+test('timer intervals: stop, accidental taps dropped, last + global rate', () => {
+  assert.equal(stopInterval(null, 5), null);
+  assert.equal(stopInterval({ start: 0, parts: 0 }, 3000), null);                 // accidental start/stop
+  assert.deepEqual(stopInterval({ id: 'a', start: 0, parts: 2 }, 3000), { id: 'a', start: 0, end: 3000, parts: 2 });  // short but has parts: kept
+  const ivs = [
+    { id: '1', start: 0, end: 10 * 60000, parts: 100 },                             // 10/min for 10 min
+    { id: '2', start: 20 * 60000, end: 22 * 60000, parts: 60 },                     // 30/min for 2 min (newest)
+  ];
+  const s = intervalStats(ivs, null, 0);
+  assert.equal(s.last.id, '2'); assert.equal(s.last.rate, 30);
+  assert.equal(s.global.parts, 160); assert.equal(s.global.ms, 12 * 60000);
+  assert.ok(Math.abs(s.global.rate - 160 / 12) < 1e-9);                            // weighted by time, not mean of rates (20)
+  assert.deepEqual(s.list.map((i) => i.id), ['2', '1']);
+  const r = intervalStats(ivs, { start: 100000, parts: 5 }, 160000);
+  assert.equal(r.running.ms, 60000); assert.equal(r.running.rate, 5);
+  assert.equal(intervalStats([], null, 0).global.rate, null);
+  assert.equal(formatDuration(65000), '1:05'); assert.equal(formatDuration(3723000), '1:02:03'); assert.equal(perMinute(3, 0), null);
 });
 test('changeItemColor moves all or some, merges, keeps details', () => {
   const c = { '3023|4': { part: '3023', colorId: 4, qty: 5, name: 'Plate 1 x 2', category: 'Plates' }, '3023|15': { part: '3023', colorId: 15, qty: 2 } };

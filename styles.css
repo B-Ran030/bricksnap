@@ -194,18 +194,6 @@ small { color: var(--dim); }
 .go-hint { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 14px; font-weight: 600; color: var(--good); }
 .go-hint.warn { color: var(--warn); }
 
-/* Landscape validation layout: keypad on the left, colours on the right, header at the bottom and mirrored
-   (part picture on the far right). Applies whenever the validation frame is wider than tall, including the rotated modes. */
-@container (min-aspect-ratio: 11/10) {
-  .v-body { order: 1; }
-  .v-head { order: 2; flex-direction: row-reverse; border-bottom: 0; border-top: 1px solid var(--line); text-align: right; }
-  .raw { order: 3; }
-  .v-tags { flex-direction: row-reverse; }
-  .tag.good { margin-left: 0; margin-right: auto; }
-  .v-right { grid-column: 1; grid-row: 1; }
-  .v-left { grid-column: 2; grid-row: 1; }
-}
-
 /* parts-per-minute card */
 .velocity { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: -4px 0 14px; }
 .vel-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 14px; }
@@ -233,3 +221,21 @@ small { color: var(--dim); }
 .cc-more { text-align: center; padding: 6px; }
 .cc-actions { display: flex; gap: 8px; }
 .cc-actions .primary { flex: 1; }
+
+/* sorting timer */
+.timer-btn { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chip.timer-btn { justify-content: center; color: var(--text); }
+.timer-btn.running { background: #3a0d1a; border-color: #f87171; color: #fecaca; }
+.v-headbtns { display: flex; gap: 6px; align-items: flex-start; flex: none; }
+#v-timer { background: rgba(0,0,0,.55); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; padding: 0 10px; height: 36px; font-size: 13px; }
+#v-timer.running { background: #3a0d1a; border-color: #f87171; color: #fecaca; }
+.vel-run { margin-top: 6px; font-size: 14px; font-weight: 700; color: #fecaca; font-variant-numeric: tabular-nums; }
+.vel-grid { grid-template-columns: 1fr 1fr; }
+.vel-cell { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 6px; color: var(--dim); font: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; text-align: center; }
+button.vel-cell:not(:disabled) { border-color: var(--accent); cursor: pointer; }
+.iv-list { overflow-y: auto; max-height: 60dvh; display: grid; gap: 6px; -webkit-overflow-scrolling: touch; }
+.iv-row { display: flex; align-items: center; gap: 10px; background: var(--panel2); border-radius: 10px; padding: 8px 10px; }
+.iv-main { flex: 1; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: baseline; }
+.iv-main b { font-size: 18px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.iv-main small { grid-column: 1 / -1; color: var(--dim); }
+.iv-del { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); flex: none; }
